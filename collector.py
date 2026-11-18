@@ -165,10 +165,20 @@ def build_weather(sources, briefing, cfg: dict) -> dict:
 
 
 # --------------------------------------------------------------------- agenda
-def calendar_range(token: str, start: datetime, end: datetime) -> list[dict]:
+def _looks_online(loc: str) -> bool:
+    t = (loc or "").lower()
+    return any(k in t for k in ("zoom", "meet", "online", "remoto", "google meet", "teams"))
+
+
+def calendar_range(token: str, start: datetime, end: datetime, sources=None) -> list[dict]:
     """Eventos num intervalo — mesma leitura do sources.calendar_events, só que ampliada."""
     import urllib.parse
     import urllib.request
+    if sources is None:                     # sem o módulo, cai num heurístico simples
+        try:
+            import sources as sources  # noqa: F811
+        except Exception:  # noqa: BLE001
+            sources = None
     params = {
         "timeMin": start.isoformat(), "timeMax": end.isoformat(),
         "singleEvents": "true", "orderBy": "startTime", "maxResults": "250",
@@ -198,7 +208,8 @@ def calendar_range(token: str, start: datetime, end: datetime) -> list[dict]:
             "start": sd, "end": ed, "all_day": all_day,
             "day": sd.date().isoformat(),
             "location": loc,
-            "online": sources.is_online(loc, bool(item.get("hangoutLink"))),
+            "online": (sources.is_online(loc, bool(item.get("hangoutLink")))
+                       if sources else _looks_online(loc)),
             "hangout": item.get("hangoutLink") or "",
             "calendar": item.get("organizer", {}).get("email", "") or "",
         })
@@ -252,7 +263,7 @@ def build_agenda(sources, cfg: dict, key: str) -> dict:
     token = auth.access_token()
     if not token:
         raise RuntimeError("sem token do Google Calendar (faça login no QG)")
-    events = calendar_range(token, start, end)
+    events = calendar_range(token, start, end, sources)
 
     routes = {}
     for ev in events:

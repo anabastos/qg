@@ -6,7 +6,7 @@
   "allowed_emails": [
     "analpbastos@gmail.com"
   ],
-  "google_client_id": "",
+  "google_client_id": "613334452704-pogk97m435jsrknv8946nqrq2h8jqget.apps.googleusercontent.com",
   "session_days": 30,
   "mirror_to_hermes_token": true,
   "snapshot_ttl_minutes": 15,

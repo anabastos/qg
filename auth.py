@@ -37,6 +37,8 @@ CLIENT_SECRET_FILE = os.path.join(SECRETS_DIR, "qg-google-client-secret")
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+# Leitura + escrita de eventos (mínimo necessário: agenda do app + aba Eventos).
+# A tela de consentimento do projeto já tem esses dois escopos.
 SCOPES = ("openid email profile "
           "https://www.googleapis.com/auth/calendar.readonly "
           "https://www.googleapis.com/auth/calendar.events")
