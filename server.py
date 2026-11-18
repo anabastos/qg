@@ -45,6 +45,7 @@ import sheets as sheets_mod  # noqa: E402
 import writer as writer_mod  # noqa: E402
 import mediakit as mk_mod  # noqa: E402
 import whering as wh_mod  # noqa: E402
+import zap as zap_mod  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 BRT = timezone(timedelta(hours=-3))
@@ -325,6 +326,38 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/whering":
             return self._json(wh_mod.payload())
+
+        # ---- aba Zap (leitura do log do WhatsApp; nada aqui envia mensagem)
+        if path == "/api/zap":
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                days = int((qs.get("days") or ["30"])[0])
+            except ValueError:
+                days = 30
+            return self._json(zap_mod.chats(
+                days=days, q=(qs.get("q") or [""])[0],
+                only=(qs.get("only") or ["all"])[0]))
+
+        if path == "/api/zap/chat":
+            qs = parse_qs(urlparse(self.path).query)
+            cid = (qs.get("id") or [""])[0]
+            if not cid:
+                return self._json({"ok": False, "error": "faltou id da conversa"}, 400)
+            try:
+                limit = int((qs.get("limit") or ["120"])[0])
+                before = int((qs.get("before") or ["0"])[0])
+            except ValueError:
+                limit, before = 120, 0
+            return self._json(zap_mod.thread(cid, limit=limit, before=before))
+
+        if path == "/api/zap/search":
+            qs = parse_qs(urlparse(self.path).query)
+            try:
+                days = int((qs.get("days") or ["30"])[0])
+            except ValueError:
+                days = 30
+            data = zap_mod.search((qs.get("q") or [""])[0], days=days)
+            return self._json(data, 200 if data.get("ok") else 400)
 
         if path == "/api/events":
             return self._json({"ok": True, "events": events_mod.load_all(),

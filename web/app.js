@@ -170,6 +170,7 @@
       if (TAB === 'roteiros' && WR.mounted && WR.loaded) return;
       if (TAB === 'midia' && MK.mounted && MK.loaded) return;
       if (TAB === 'guardaroupa' && WH.mounted && WH.loaded) return;
+      if (TAB === 'zap' && ZAP.mounted && ZAP.loaded) return;
     }
     FORCE_RENDER = false;
     const main = $('#main');
@@ -184,7 +185,7 @@
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
       tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
       eventos: renderEventos, tabs: renderTabs, roteiros: renderWriter,
-      midia: renderMidiaKit, guardaroupa: renderGuardaRoupa,
+      midia: renderMidiaKit, guardaroupa: renderGuardaRoupa, zap: renderZap,
     }[TAB];
     view(main);
     $('#footer').textContent = 'QG · dados de ' + (STATE.generated_at || '').slice(11, 16) +
@@ -1052,6 +1053,265 @@
       card.appendChild(l);
       main.appendChild(card);
     }
+  }
+
+  // ---------------------------------------------------------------------- Zap
+  // Leitor do log do bridge WhatsApp. Só leitura: o envio fica no Hermes.
+  const ZAP = { q: '', days: 30, only: 'all', chats: [], total: 0, chatsTotal: 0,
+                open: null, meta: null, msgs: [], hasMore: false, err: '',
+                loaded: false, loading: false, mounted: false, busy: false };
+  let ZAPDOM = null;
+
+  const zapTz = { timeZone: 'America/Sao_Paulo' };
+
+  function zapHm(ts) {
+    return new Date(ts).toLocaleTimeString('pt-BR', Object.assign({ hour: '2-digit', minute: '2-digit' }, zapTz));
+  }
+
+  function zapDayLabel(ts) {
+    const key = new Date(ts).toLocaleDateString('pt-BR', zapTz);
+    const now = Date.now();
+    if (key === new Date(now).toLocaleDateString('pt-BR', zapTz)) return 'hoje';
+    if (key === new Date(now - 86400000).toLocaleDateString('pt-BR', zapTz)) return 'ontem';
+    return key;
+  }
+
+  // WhatsApp usa *negrito*, _itálico_, ~riscado~ e ```mono```
+  function zapFmt(text) {
+    return esc(text)
+      .replace(/```([^`]+)```/g, '<code>$1</code>')
+      .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>')
+      .replace(/~([^~\n]+)~/g, '<s>$1</s>')
+      .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
+  }
+
+  function zapInitials(name) {
+    const s = String(name || '?');
+    if (/^\+/.test(s)) return s.replace(/\D/g, '').slice(-2);   // telefone: pega os 2 últimos dígitos
+    const parts = s.replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/);
+    return ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+  }
+
+  async function zapApi(path) {
+    const res = await fetch(API + '/zap' + path, { headers: { 'Accept': 'application/json' } });
+    if (res.status === 401 || res.redirected) {
+      if (await refreshToken()) return zapApi(path);
+    }
+    const data = await res.json().catch(() => null);
+    return data || { ok: false, error: 'resposta inválida' };
+  }
+
+  async function zapLoadChats() {
+    const qs = `?days=${ZAP.days}&only=${ZAP.only}&q=${encodeURIComponent(ZAP.q)}`;
+    const d = await zapApi(qs);
+    ZAP.chats = d.chats || [];
+    ZAP.total = d.total || 0;
+    ZAP.chatsTotal = d.chats_total || 0;
+    ZAP.err = d.ok ? '' : (d.error || 'não consegui ler o log');
+  }
+
+  async function zapOpen(chat) {
+    ZAP.open = chat; ZAP.meta = null; ZAP.msgs = []; ZAP.hasMore = false;
+    ZAP.busy = true; zapDrawThread();
+    const d = await zapApi('/chat?id=' + encodeURIComponent(chat.id) + '&limit=120');
+    ZAP.busy = false;
+    if (!d.ok) { ZAP.err = d.error || 'erro ao abrir a conversa'; }
+    else { ZAP.msgs = d.messages || []; ZAP.meta = d.chat || null; ZAP.hasMore = !!d.has_more; }
+    zapDrawThread();
+  }
+
+  async function zapMore() {
+    if (!ZAP.open || !ZAP.msgs.length || ZAP.busy) return;
+    const body = ZAPDOM && ZAPDOM.thread.querySelector('.zap-msgs');
+    const oldH = body ? body.scrollHeight : 0;
+    const oldTop = body ? body.scrollTop : 0;
+    ZAP.busy = true;
+    const d = await zapApi('/chat?id=' + encodeURIComponent(ZAP.open.id) +
+      '&limit=120&before=' + ZAP.msgs[0].ts);
+    ZAP.busy = false;
+    if (d.ok) {
+      ZAP.msgs = (d.messages || []).concat(ZAP.msgs);
+      ZAP.hasMore = !!d.has_more;
+      zapDrawThread();
+      const nb = ZAPDOM && ZAPDOM.thread.querySelector('.zap-msgs');
+      if (nb) nb.scrollTop = oldTop + (nb.scrollHeight - oldH);
+    } else {
+      ZAP.err = d.error || 'erro ao carregar anteriores';
+      zapDrawThread();
+    }
+  }
+
+  function zapFillList() {
+    const l = ZAPDOM && ZAPDOM.list;
+    if (!l) return;
+    l.innerHTML = '';
+    const head = el('div', 'zap-count',
+      `${ZAP.chatsTotal} conversas · ${ZAP.total} msgs · ${ZAP.days ? 'últimos ' + ZAP.days + ' dias' : 'tudo'}`);
+    l.appendChild(head);
+    if (ZAP.err) l.appendChild(el('div', 'banner', '⚠️ ' + esc(ZAP.err)));
+    if (!ZAP.chats.length) {
+      l.appendChild(el('div', 'empty', ZAP.q ? 'Nada com “' + esc(ZAP.q) + '”.' : 'Sem conversas nessa janela.'));
+      return;
+    }
+    for (const c of ZAP.chats) {
+      const row = el('button', 'zap-row' + (ZAP.open && ZAP.open.id === c.id ? ' on' : ''));
+      const wait = !c.group && c.waiting_h != null && c.waiting_h >= 6
+        ? `<span class="zap-wait" title="última mensagem foi dela(e)">${Math.round(c.waiting_h)}h</span>` : '';
+      const who = (!c.from_me && c.group && c.sender) ? esc(c.sender.split(' ')[0]) + ': ' : '';
+      const ava = c.kind === 'canal' ? '📢' : esc(zapInitials(c.name));
+      const ico = c.group ? '👥 ' : (c.kind === 'canal' ? '📢 ' : '');
+      row.innerHTML = `<div class="zap-ava ${c.group ? 'grp' : (c.kind === 'canal' ? 'news' : '')}">${ava}</div>
+        <div class="zap-row-body">
+          <div class="row spread"><span class="zap-name">${ico}${esc(c.name)}</span>
+            <span class="zap-when">${esc(c.hm)}</span></div>
+          <div class="zap-last">${c.from_me ? '<span class="dim">você: </span>' : who}${esc(c.last)}</div>
+        </div>${wait}`;
+      row.addEventListener('click', () => {
+        zapOpen(c);
+        zapFillList();
+      });
+      l.appendChild(row);
+    }
+  }
+
+  function zapDrawThread() {
+    const t = ZAPDOM && ZAPDOM.thread;
+    if (!t) return;
+    const wrap = t.closest('.zap-wrap');
+    if (wrap) wrap.classList.toggle('zap-open', !!ZAP.open);
+    t.innerHTML = '';
+    if (!ZAP.open) {
+      t.appendChild(el('div', 'zap-empty',
+        '<div class="zap-empty-ico">💬</div><div>Escolhe uma conversa para ler as mensagens.</div>' +
+        '<div class="tiny dim">o QG mostra o que já chegou no log do WhatsApp — não marca como lido lá</div>'));
+      return;
+    }
+    const meta = ZAP.meta || ZAP.open;
+    const head = el('div', 'zap-head');
+    const ico = ZAP.open.group ? '👥 ' : (ZAP.open.kind === 'canal' ? '📢 ' : '');
+    const ava = ZAP.open.kind === 'canal' ? '📢' : esc(zapInitials(meta.name));
+    head.innerHTML = `<button class="zap-back" title="voltar para a lista">←</button>
+      <div class="zap-ava ${ZAP.open.group ? 'grp' : (ZAP.open.kind === 'canal' ? 'news' : '')}">${ava}</div>
+      <div style="min-width:0">
+        <div class="zap-name">${ico}${esc(meta.name)}</div>
+        <div class="tiny dim">${meta.n || 0} mensagens no histórico</div>
+      </div>`;
+    head.querySelector('.zap-back').addEventListener('click', () => {
+      ZAP.open = null;
+      zapFillList();
+      zapDrawThread();
+    });
+    t.appendChild(head);
+
+    const body = el('div', 'zap-msgs');
+    if (ZAP.hasMore) {
+      const more = el('button', 'btn-sm zap-more', ZAP.busy ? 'carregando…' : '↑ anteriores');
+      more.addEventListener('click', zapMore);
+      body.appendChild(more);
+    }
+    if (ZAP.busy && !ZAP.msgs.length) {
+      body.appendChild(el('div', 'card', '<div class="skel" style="width:60%"></div>' +
+        '<div class="skel" style="width:40%"></div><div class="skel" style="width:72%"></div>'));
+    }
+    let lastDay = '';
+    for (const m of ZAP.msgs) {
+      const day = zapDayLabel(m.ts);
+      if (day !== lastDay) {
+        lastDay = day;
+        body.appendChild(el('div', 'zap-day', esc(day)));
+      }
+      const who = (!m.me && ZAP.open.group && m.sender) ? `<div class="zmsg-who">${esc(m.sender)}</div>` : '';
+      const tag = m.label ? `<div class="zmsg-tag">${esc(m.label)}</div>` : '';
+      const text = m.text ? `<div class="zmsg-text">${zapFmt(m.text)}</div>` : '';
+      body.appendChild(el('div', 'zmsg' + (m.me ? ' me' : ''), `${who}${tag}<div class="zmsg-body">${text}</div>` +
+        `<div class="zmsg-hm">${zapHm(m.ts)}</div>`));
+    }
+    if (!ZAP.msgs.length && !ZAP.busy) body.appendChild(el('div', 'empty', 'Sem mensagens guardadas aqui.'));
+    t.appendChild(body);
+    body.scrollTop = body.scrollHeight;
+  }
+
+  function zapBuild(main) {
+    main.innerHTML = '';
+    const wrap = el('div', 'zap-wrap');
+    const side = el('aside', 'zap-side');
+
+    const sBox = el('div', 'zap-search');
+    const inp = el('input');
+    inp.type = 'search';
+    inp.placeholder = 'buscar conversa ou mensagem…';
+    inp.value = ZAP.q;
+    sBox.appendChild(inp);
+    side.appendChild(sBox);
+
+    const segDays = el('div', 'seg zap-seg');
+    segDays.innerHTML = [[7, '7d'], [30, '30d'], [90, '90d'], [0, 'tudo']]
+      .map(([d, l]) => `<button class="${ZAP.days === d ? 'on' : ''}" data-d="${d}">${l}</button>`).join('');
+    segDays.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      ZAP.days = parseInt(b.dataset.d, 10);
+      segDays.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+      await zapLoadChats();
+      zapFillList();
+    });
+    side.appendChild(segDays);
+
+    const segOnly = el('div', 'seg zap-seg');
+    segOnly.innerHTML = [['all', 'todas'], ['esperando', 'esperando'], ['pessoas', '1:1'], ['grupos', 'grupos']]
+      .map(([k, l]) => `<button class="${ZAP.only === k ? 'on' : ''}" data-k="${k}">${l}</button>`).join('');
+    segOnly.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      ZAP.only = b.dataset.k;
+      segOnly.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+      await zapLoadChats();
+      zapFillList();
+    });
+    side.appendChild(segOnly);
+
+    const list = el('div', 'zap-chats');
+    side.appendChild(list);
+    const thread = el('section', 'zap-thread');
+    wrap.appendChild(side);
+    wrap.appendChild(thread);
+    main.appendChild(wrap);
+    ZAPDOM = { inp, list, thread };
+
+    let timer = null;
+    inp.addEventListener('input', () => {
+      ZAP.q = inp.value.trim();
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        await zapLoadChats();
+        zapFillList();
+      }, 260);
+    });
+
+    zapFillList();
+    zapDrawThread();
+  }
+
+  function renderZap(main) {
+    ZAP.mounted = true;
+    if (!ZAP.loaded && !ZAP.loading) {
+      ZAP.loading = true;
+      zapLoadChats()
+        .then(() => { ZAP.loaded = true; ZAP.loading = false; zapBuild(main); })
+        .catch((e) => {
+          ZAP.loading = false;
+          main.innerHTML = '';
+          main.appendChild(el('div', 'banner', '⚠️ ' + esc(e.message || String(e))));
+        });
+    }
+    if (!ZAP.loaded) {
+      if (!main.querySelector('.skel')) {
+        main.appendChild(el('div', 'card', '<div class="skel" style="width:40%"></div>' +
+          '<div class="skel" style="width:72%"></div><div class="skel" style="width:30%"></div>'));
+      }
+      return;
+    }
+    zapBuild(main);
   }
 
   // ------------------------------------------------------------------ Eventos
@@ -3394,6 +3654,7 @@
     else if (!WR.open) { WR.loaded = false; WR.loading = false; }
     if (TAB !== 'midia') { MK.mounted = false; } else { MK.loaded = false; MK.loading = false; }
     if (TAB !== 'guardaroupa') { WH.mounted = false; } else { WH.loaded = false; WH.loading = false; }
+    if (TAB !== 'zap') { ZAP.mounted = false; } else { ZAP.loaded = false; ZAP.loading = false; }
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === b));
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });

@@ -2,8 +2,9 @@
 
 App web pessoal da Ana, dentro de `https://app.portellolabs.co/qg`.
 
-Onze abas num lugar só: o dia (clima, roupa, agenda com hora de sair, ciclo,
-trânsitos), tarefas e a caixa (e-mails + WhatsApp) — mais a parte de trabalho:
+Doze abas num lugar só: o dia (clima, roupa, agenda com hora de sair, ciclo,
+trânsitos), tarefas, a caixa (e-mails + WhatsApp) e o **Zap** (as conversas inteiras
+do WhatsApp, para ler) — mais a parte de trabalho:
 **eventos** (agenda + mídia + post no site), **mídia kit** do site, **tabs/sheets**,
 **roteiros** escritos por conversa e o **guarda-roupa** (o Whering dela, com
 apagar/adicionar peça depois do login Google).
@@ -115,11 +116,19 @@ resposta).
 
 ![Aba Caixa](docs/screenshots/caixa.webp)
 
+### Zap — as conversas do WhatsApp
+Lista de conversas (30 dias por padrão, com 7/90/tudo), busca por nome ou dentro das
+mensagens, filtros (esperando resposta, 1:1, grupos) e a conversa inteira em bolhas,
+com separador de dia, nome de quem falou nos grupos, a formatação do WhatsApp
+(`*negrito*`, `_itálico_`) e “↑ anteriores” para voltar no histórico.
+
+![Aba Zap](docs/screenshots/zap.webp)
+
 ### No celular
 
-| Hoje | Mídia | Guarda-roupa |
-|---|---|---|
-| <img src="docs/screenshots/hoje-mobile.webp" width="200" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="200" alt="Mídia no celular"> | <img src="docs/screenshots/guardaroupa-mobile.webp" width="200" alt="Guarda-roupa no celular"> |
+| Hoje | Mídia | Guarda-roupa | Zap |
+|---|---|---|---|
+| <img src="docs/screenshots/hoje-mobile.webp" width="180" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="180" alt="Mídia no celular"> | <img src="docs/screenshots/guardaroupa-mobile.webp" width="180" alt="Guarda-roupa no celular"> | <img src="docs/screenshots/zap-mobile.webp" width="180" alt="Zap no celular"> |
 
 ## Como roda
 
@@ -135,6 +144,7 @@ app.portellolabs.co/qg  ──^/qg──▶  127.0.0.1:8792  (server.py, stdlib 
                                         │    todo         /opt/data/tasks/ana-todo.md
                                         │    e-mails      himalaya --json (3 contas)
                                         │    whatsapp     /opt/data/whatsapp-inbox/messages.jsonl
+                                        ├─ zap.py       → índice incremental do log do WhatsApp
                                         └─ web/  (index.html, app.js, style.css)
 ```
 
@@ -263,6 +273,29 @@ thumbs/        webp 1400px (PIL) e poster de vídeo (ffmpeg)
 - Ao apagar, a peça sai também do espelho local (senão ela voltaria no próximo
   `/api/whering`); a confirmação é um `confirm()` no card de detalhe.
 
+## Zap (aba `zap`)
+
+Leitor do log do bridge do WhatsApp (`/opt/data/whatsapp-inbox/messages.jsonl`, ~45 MB,
+150 mil linhas). **É só leitura** — o envio continua sendo pelo Hermes; o `zap.py` não
+fala com o bridge.
+
+- `zap.py` monta o índice **uma vez** e atualiza de forma incremental: o arquivo é
+  append-only, então cada request lê só os bytes novos (medido: ~1 s no primeiro
+  carregamento, 0 ms depois). Se o arquivo encolher ou o inode mudar, o índice é
+  refeito. O índice fica em memória, no processo do servidor.
+- Nome da conversa: `chat_name` → `sender_name` mais frequente → telefone
+  (`sender_id` `@s.whatsapp.net`, formatado +55 …) → `contato …1234` / `canal …1234`.
+- `GET /api/zap?days=30&only=all&q=` — lista de conversas com último preview, contagem
+  na janela e “esperando há Xh” (só 1:1, última mensagem não é sua). `only`:
+  `all`, `esperando`, `pessoas`, `grupos`. `days=0` = tudo.
+- `GET /api/zap/chat?id=<chat_id>&limit=120&before=<ts_ms>` — a conversa em ordem
+  cronológica; `has_more` + `before` paginam para trás (a UI usa “↑ anteriores”).
+- `GET /api/zap/search?q=&days=` — busca no texto de todas as conversas.
+- Documento (PDF/imagem), figurinha, áudio e enquete aparecem com rótulo
+  (`📷 foto`, `🎤 áudio`, …); o `kind: other` é mensagem de sistema e sai sem rótulo.
+- “Lido/não lido” **não existe** no log: o QG mostra o que chegou, não marca nada no
+  WhatsApp da Ana.
+
 ## Operação
 
 | o quê | onde |
@@ -310,6 +343,8 @@ Logar sem Google (local): `curl -X POST localhost:8792/qg/auth/token -d '{"key":
   conectado, apaga a peça de verdade (e adiciona, quando o envio de foto estiver
   resolvido).
 - **Inbox** — e-mails das 3 contas (24 h) e WhatsApp (no vácuo + conversas).
+- **Zap** — o WhatsApp inteiro para ler: conversas, busca no texto, filtros e a
+  thread em bolhas. Só leitura (ver seção própria).
 
 ## Eventos (aba `eventos`)
 

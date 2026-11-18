@@ -684,7 +684,7 @@ def build_whatsapp(hours: float = WA_HOURS) -> dict:
         if ts > c["last_ts"]:
             text = (rec.get("text") or "").replace("\n", " ").strip()
             if rec.get("kind") and rec.get("kind") != "text":
-                text = text or f"[{rec['kind']}]"
+                text = text or "[sem texto]"
             c["last"] = text[:220]
             c["last_ts"] = ts
             c["last_from_me"] = bool(rec.get("from_me"))
@@ -694,7 +694,7 @@ def build_whatsapp(hours: float = WA_HOURS) -> dict:
     for c in chats.values():
         dt = datetime.fromtimestamp(c["last_ts"], BRT)
         lst.append({
-            "name": c["name"], "group": c["group"], "count": c["count"],
+            "id": c["id"], "name": c["name"], "group": c["group"], "count": c["count"],
             "last": c["last"], "sender": c["last_sender"],
             "from_me": c["last_from_me"],
             "hm": dt.strftime("%H:%M") if dt.date() == now_brt().date() else dt.strftime("%d/%m %H:%M"),
@@ -702,6 +702,15 @@ def build_whatsapp(hours: float = WA_HOURS) -> dict:
             "waiting_h": round((now - c["last_ts"]) / 3600, 1),
         })
     lst.sort(key=lambda c: c["ts"], reverse=True)
+    # Nome de DM sem chat_name/sender_name: quem resolve é o índice do zap.py
+    # (mesma regra: nome > telefone > "contato …1234"), senão a Inbox mostrava "?".
+    try:
+        import zap as zap_mod
+        for c in lst:
+            if not c["name"] or c["name"] == "?":
+                c["name"] = zap_mod.chat_name(c["id"]) or c["name"]
+    except Exception as exc:  # noqa: BLE001
+        print(f"[collector] nome do whatsapp falhou: {exc}")
     pending = [c for c in lst
                if not c["group"] and not c["from_me"] and c["waiting_h"] >= WA_STALE_HOURS]
     return {"ok": True, "chats": lst[:24], "pending": pending[:12],
