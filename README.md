@@ -119,6 +119,11 @@ O snapshot é recompilado:
 
 ### Configurar o login do Google (uma vez)
 
+Atalho: com a sessão aberta, `https://app.portellolabs.co/qg/setup` tem um formulário
+que grava o Client ID no `qg.config.json` e o secret em
+`/opt/data/secrets/qg-google-client-secret` (0600) — sem passar credencial por chat.
+
+
 O cliente OAuth atual do Hermes é do tipo *installed* (desktop), que não serve
 para um app web. No Google Cloud Console, projeto do cliente `613334452704-…`:
 

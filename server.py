@@ -24,6 +24,7 @@ import gzip
 import json
 import mimetypes
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -238,6 +239,8 @@ class Handler(BaseHTTPRequestHandler):
     <p class="tiny dim">{esc(str(exc))}</p>
   </div>
 </div>"""
+                page = page.replace("</div>\n</div>",
+                                    f'<p><a href="{BASE}/setup">configurar agora →</a></p></div>\n</div>')
                 return self._send(400, page.encode(), "text/html; charset=utf-8")
             return self._redirect(url)
 
@@ -274,6 +277,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/session":
             return self._json({"email": email, "auth": auth.status()})
+
+        if path in ("/setup", "/setup/"):
+            return self.setup_page()
 
         if path == "/api/mediakit":
             return self._json({"ok": True, **mk_mod.list_public()})
@@ -357,6 +363,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/todo/toggle":
             return self.todo_toggle(body)
+
+        if path == "/api/setup/google":
+            return self.setup_google(body)
 
         if path.startswith("/api/events"):
             return self.events_post(path, body)
@@ -582,6 +591,94 @@ class Handler(BaseHTTPRequestHandler):
         except RuntimeError as exc:
             return self._json({"ok": False, "error": str(exc)}, 502)
         return self._json({"ok": False, "error": "rota do writer desconhecida"}, 404)
+
+    # ------------------------------------------------------------------- setup
+    def setup_page(self) -> None:
+        st = auth.status()
+        cfg = CFG
+        cid = (cfg.get("google_client_id") or "").strip()
+        has_secret = bool(auth.google_client())
+        redirect = auth.redirect_uri()
+        estado = ("✅ Google configurado — dá pra entrar com Google" if (cid and has_secret)
+                  else "⚠️ ainda falta " + ("o Client ID e o Secret" if not (cid or has_secret)
+                                           else "o Secret" if not has_secret else "o Client ID"))
+        body = f"""<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>QG · login Google</title>
+<link rel="stylesheet" href="{BASE}/static/style.css">
+<link rel="stylesheet" href="{BASE}/static/login.css"></head><body>
+<div class="shell" style="max-width:640px;padding-top:34px">
+  <div class="card">
+    <h3>🔑 Login com Google do QG</h3>
+    <p class="small muted">{estado}</p>
+    <ol class="small" style="line-height:1.8;padding-left:20px;color:var(--ink-soft)">
+      <li>Abra <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Credenciais</a>
+          no mesmo projeto do cliente OAuth do Hermes.</li>
+      <li><b>Criar credenciais → ID do cliente OAuth → Aplicativo da Web</b>.</li>
+      <li>Origens JavaScript autorizadas: <code>https://app.portellolabs.co</code></li>
+      <li>URI de redirecionamento: <code>{esc(redirect)}</code></li>
+      <li>Copia o <b>Client ID</b> e o <b>Client Secret</b> pra cá:</li>
+    </ol>
+    <form id="f" style="margin-top:12px">
+      <label class="field"><span class="field-label">Client ID</span>
+        <input id="cid" autocomplete="off" spellcheck="false"
+               placeholder="1234-abc.apps.googleusercontent.com"></label>
+      <label class="field" style="margin-top:10px"><span class="field-label">Client Secret</span>
+        <input id="csec" type="password" autocomplete="off" placeholder="GOCSPX-…"></label>
+      <div class="row wrap ev-actions" style="margin-top:14px">
+        <button class="btn-neon" id="b" type="submit">Salvar</button>
+        <a class="btn-sm" href="{BASE}/login">voltar ao login</a>
+      </div>
+      <p id="msg" class="small" style="margin-top:10px"></p>
+    </form>
+    <p class="tiny dim" style="margin-top:14px">Depois de salvar: <b>Entrar com Google</b> → autorize
+       a agenda. O QG pede <code>calendar.readonly</code> + <code>calendar.events</code> (ler e escrever),
+       e o mesmo token alimenta a agenda do relatório diário.</p>
+  </div>
+</div>
+<script>
+document.getElementById('f').addEventListener('submit', async (ev) => {{
+  ev.preventDefault();
+  const b = document.getElementById('b'), m = document.getElementById('msg');
+  b.disabled = true; m.textContent = 'salvando…'; m.style.color = 'var(--ink-dim)';
+  try {{
+    const r = await fetch('{BASE}/api/setup/google', {{
+      method: 'POST', headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{client_id: document.getElementById('cid').value.trim(),
+                             client_secret: document.getElementById('csec').value.trim()}}),
+    }});
+    const d = await r.json();
+    m.textContent = d.ok ? '✅ salvo (' + d.client_id_tail + ') — agora volta ao login e entra com Google.'
+                         : '⚠️ ' + (d.error || 'deu erro');
+    m.style.color = d.ok ? 'var(--neon)' : 'var(--pink)';
+  }} catch (e) {{ m.textContent = '⚠️ ' + e.message; }}
+  b.disabled = false;
+}});
+</script>
+</body></html>"""
+        self._send(200, body.encode(), "text/html; charset=utf-8")
+
+    def setup_google(self, body: dict) -> None:
+        cid = str(body.get("client_id") or "").strip()
+        secret = str(body.get("client_secret") or "").strip()
+        if not re.fullmatch(r"[0-9A-Za-z_-]+\.apps\.googleusercontent\.com", cid):
+            return self._json({"ok": False, "error": "Client ID não parece um ID do Google (…apps.googleusercontent.com)"}, 400)
+        if len(secret) < 10:
+            return self._json({"ok": False, "error": "Client Secret curto demais"}, 400)
+        try:
+            CFG["google_client_id"] = cid
+            tmp = auth.CONFIG_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(CFG, fh, ensure_ascii=False, indent=2)
+                fh.write("\n")
+            os.replace(tmp, auth.CONFIG_PATH)
+            fd = os.open(auth.CLIENT_SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(secret + "\n")
+            os.chmod(auth.CLIENT_SECRET_FILE, 0o600)
+            log(f"setup: cliente OAuth web salvo ({cid[-28:]})")
+        except OSError as exc:
+            return self._json({"ok": False, "error": f"não consegui salvar: {exc}"}, 500)
+        return self._json({"ok": True, "client_id_tail": "…" + cid[-22:]})
 
     # ------------------------------------------------------------------ static
     def serve_static(self, rel: str) -> None:
