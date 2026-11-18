@@ -99,7 +99,7 @@ def importar(tok: str, folder: str, limite: int, com_site: bool) -> None:
         if size and size > MAX_BYTES:
             pulados += 1
             continue
-        name = re.sub(r"[^A-Za-z0-9._-]+", "-", f["name"]).strip("-") or (f["id"] + ".jpg")
+        name = re.sub(r"[^A-Za-z0-9._-]+", "-", f["name"]).strip("-").lower() or (f["id"] + ".jpg")
         if not name.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".avif")):
             name += ".jpg"
         path = os.path.join(dest, name)
