@@ -37,6 +37,7 @@ SNAPSHOT = os.path.join(DATA_DIR, "snapshot.json")
 DAILY = "/opt/data/daily"
 HEALTH_SCRIPTS = "/opt/data/health/scripts"
 TODO_FILE = "/opt/data/tasks/ana-todo.md"
+CHECKED_DIR = "/opt/data/tasks/checked"
 WA_FILE = "/opt/data/whatsapp-inbox/messages.jsonl"
 
 BRT = timezone(timedelta(hours=-3))
@@ -533,10 +534,29 @@ def build_astro() -> dict:
 TODO_RE = re.compile(r"^\s*[-*]\s+\[(?P<mark>[ xX])\]\s+(?P<text>.+?)\s*$")
 
 
+def _done_texts() -> set:
+    """O que o Hermes já marcou como feito (checked/done-*.txt), em minusculas.
+
+    O app so escreve `[x]` no .md; o Hermes so escreve no done-*.txt. Ler os dois
+    evita o item aparecer aberto aqui depois de marcado no chat.
+    """
+    out = set()
+    try:
+        for name in sorted(os.listdir(CHECKED_DIR)):
+            if not (name.startswith("done-") and name.endswith(".txt")):
+                continue
+            with open(os.path.join(CHECKED_DIR, name), encoding="utf-8") as fh:
+                out |= {l.strip().lower() for l in fh if l.strip()}
+    except OSError:
+        pass
+    return out
+
+
 def build_todos() -> dict:
     import hashlib
 
     items = []
+    done_txt = _done_texts()
     sections = []
     current = ""
     try:
@@ -556,7 +576,7 @@ def build_todos() -> dict:
             continue
         raw = m.group("text")
         text = re.sub(r"~~", "", raw).strip()
-        done = m.group("mark").lower() == "x"
+        done = m.group("mark").lower() == "x" or text.lower() in done_txt
         items.append({
             "id": hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10],
             "text": text, "done": done, "raw": raw, "section": current,
