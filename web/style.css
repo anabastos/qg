@@ -274,3 +274,58 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   background-size: 200% 100%; animation: sh 1.4s infinite; margin: 8px 0; }
 @keyframes sh { to { background-position: -200% 0; } }
 [hidden] { display: none !important; }
+
+/* ------------------------------------------------------------------ eventos */
+.banner.ok { border-color: rgba(109, 255, 58, .35); background: var(--neon-soft); color: var(--neon); }
+.banner a { color: inherit; text-decoration: underline; }
+
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field-label { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-dim); }
+.field input, .field select, .field textarea, .ev-notes, .ev-file {
+  width: 100%; background: var(--card-2); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 10px; padding: 9px 11px; font: inherit; font-size: 14px;
+}
+.field input:focus, .field select:focus, .ev-notes:focus {
+  outline: none; border-color: rgba(109, 255, 58, .55); box-shadow: 0 0 0 3px rgba(109, 255, 58, .08);
+}
+.field input[type="date"], .field input[type="time"] { color-scheme: dark; }
+.ev-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; margin: 6px 0 12px; }
+.ev-form .field.wide { grid-column: 1 / -1; }
+@media (max-width: 640px) { .ev-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.ev-actions { gap: 10px; margin: 4px 0 10px; }
+.btn-sm, .btn-neon, .btn-x {
+  font: inherit; font-size: 13px; cursor: pointer; border-radius: 10px; padding: 8px 13px;
+  background: var(--card-2); color: var(--ink); border: 1px solid var(--line);
+  transition: border-color .15s, transform .1s;
+}
+.btn-sm:hover { border-color: #3a434f; }
+.btn-neon { background: linear-gradient(100deg, var(--neon), #b6ff7a); color: #06140a;
+  border-color: var(--neon); font-weight: 700; box-shadow: var(--glow); }
+.btn-neon:hover { transform: translateY(-1px); }
+.btn-neon:disabled, .btn-sm:disabled { opacity: .55; cursor: default; transform: none; }
+.btn-sm.danger { color: var(--pink); border-color: rgba(255, 61, 139, .35); }
+.btn-x { padding: 2px 8px; line-height: 1.2; color: var(--ink-dim); background: none; }
+.btn-x:hover { color: var(--pink); border-color: rgba(255, 61, 139, .4); }
+
+.ev-item { cursor: pointer; }
+.ev-item:hover { border-color: #3a434f; }
+.ev-meta { gap: 8px; margin: 4px 0 10px; }
+.ev-sec { margin: 18px 0 8px; padding-top: 14px; border-top: 1px solid var(--line);
+  font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-dim); }
+.chip.toggle { cursor: pointer; background: var(--card-2); color: var(--ink-soft); }
+.chip.toggle.on { background: var(--neon-soft); border-color: rgba(109, 255, 58, .35); color: var(--neon); }
+.ev-chips { gap: 8px; margin: 6px 0 12px; align-items: center; }
+
+.ev-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 8px 0 4px; }
+.ev-thumb { background: var(--card-2); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.ev-thumb img, .ev-thumb video { width: 100%; height: 110px; object-fit: cover; display: block; background: #000; }
+.ev-thumb audio { width: 100%; padding: 8px; }
+.ev-fileicon { height: 110px; display: flex; align-items: center; justify-content: center; font-size: 28px; }
+.ev-thumbbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+.ev-thumbbar .tiny { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ev-notes { min-height: 150px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13.5px; line-height: 1.6; }
+.ev-ref .chip { white-space: nowrap; }
+.ev-danger { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }

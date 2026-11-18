@@ -117,6 +117,7 @@
   function render() {
     if (!STATE) return;
     $('#dateSub').textContent = STATE.date_short + ' · ' + STATE.clock;
+    if (TAB === 'eventos' && EV.mounted && EV.loaded) return;   // nao zera o que esta sendo digitado
     const main = $('#main');
     main.innerHTML = '';
     const warn = (STATE.errors || []).filter((e) => e.section !== 'rotas'
@@ -128,6 +129,7 @@
     const view = {
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
       tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
+      eventos: renderEventos,
     }[TAB];
     view(main);
     $('#footer').textContent = 'QG · dados de ' + (STATE.generated_at || '').slice(11, 16) +
@@ -618,11 +620,548 @@
     }
   }
 
+  // ------------------------------------------------------------------ Eventos
+  const EV = { list: [], calendar: {}, tags: [], site: {}, open: null, chips: {},
+               loaded: false, loading: false, mounted: false, busy: '', status: '',
+               notesDirty: false };
+
+  const EV_PLAT = { tidal: '🌊 Tidal', spotify: '🟢 Spotify', youtube: '▶️ YouTube',
+                    soundcloud: '☁️ SoundCloud', bandcamp: '🎵 Bandcamp',
+                    instagram: '📱 Instagram', link: '🔗 link' };
+
+  async function evApi(path, payload) {
+    const opts = payload === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    };
+    const res = await fetch(API + '/events' + path, opts);
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
+  async function evLoad() {
+    const data = await evApi('');
+    EV.list = data.events || [];
+    EV.calendar = data.calendar || {};
+    EV.tags = data.content_tags || [];
+    EV.site = data.site || {};
+    if (EV.open) EV.open = EV.list.filter((e) => e.id === EV.open.id)[0] || null;
+    if (EV.open) evSyncChips(EV.open);
+  }
+
+  function evSyncChips(ev) {
+    EV.chips = {};
+    const cur = (ev.site && ev.site.content) || [];
+    EV.tags.forEach((t) => { EV.chips[t] = cur.indexOf(t) >= 0; });
+  }
+
+  function evSet(ev) {
+    const i = EV.list.findIndex((e) => e.id === ev.id);
+    if (i >= 0) EV.list[i] = ev; else EV.list.unshift(ev);
+    if (EV.open && EV.open.id === ev.id) { EV.open = ev; evSyncChips(ev); }
+  }
+
+  function evRender() {
+    if (TAB !== 'eventos') return;
+    const main = $('#main');
+    main.innerHTML = '';
+    renderEventos(main);
+  }
+
+  function evField(label, node, cls) {
+    const w = el('label', 'field' + (cls ? ' ' + cls : ''));
+    w.appendChild(el('span', 'field-label', esc(label)));
+    w.appendChild(node);
+    return w;
+  }
+
+  function evInput(type, value, ph, extra) {
+    const i = document.createElement('input');
+    i.type = type;
+    i.value = value == null ? '' : value;
+    if (ph) i.placeholder = ph;
+    Object.keys(extra || {}).forEach((k) => { i[k] = extra[k]; });
+    return i;
+  }
+
+  function evChip(text, cls) { return el('span', 'chip' + (cls ? ' ' + cls : ''), esc(text)); }
+
+  function evMediaUrl(ev, filename) {
+    return BASE + '/api/events/media/' + encodeURIComponent(ev.id) + '/' +
+      encodeURIComponent(filename);
+  }
+
+  function evWhen(ev) {
+    const d = (ev.date || '').split('-');
+    const dur = ev.duration_min ? (ev.duration_min >= 60
+      ? (Math.floor(ev.duration_min / 60) + 'h' + (ev.duration_min % 60 ? String(ev.duration_min % 60).padStart(2, '0') : ''))
+      : ev.duration_min + 'min') : '';
+    return (d.length === 3 ? d[2] + '/' + d[1] : '') + ' · ' + (ev.time || '') +
+      (dur ? ' · ' + dur : '');
+  }
+
+  function renderEventos(main) {
+    EV.mounted = true;
+    if (!EV.loaded && !EV.loading) {
+      EV.loading = true;
+      evLoad().then(() => { EV.loaded = true; EV.loading = false; evRender(); })
+        .catch((e) => {
+          EV.loading = false;
+          main.innerHTML = '';
+          main.appendChild(el('div', 'banner', '⚠️ ' + esc(e.message || String(e))));
+        });
+    }
+    if (!EV.loaded) {
+      main.appendChild(el('div', 'card',
+        '<div class="skel" style="width:40%"></div><div class="skel" style="width:72%"></div>' +
+        '<div class="skel" style="width:30%"></div>'));
+      return;
+    }
+
+    if (EV.status) {
+      const s = el('div', 'banner ok', esc(EV.status));
+      main.appendChild(s);
+    }
+
+    const cal = EV.calendar || {};
+    if (!cal.connected) {
+      const b = el('div', 'card tight');
+      b.appendChild(el('h3', '', '📅 Agenda sem conexão'));
+      b.appendChild(el('div', 'small muted',
+        'O evento fica salvo no QG, mas não entra no Google Calendar enquanto o login ' +
+        'com Google não estiver ativo (precisa de permissão de <b>escrita</b> na agenda).'));
+      const a = el('a', 'btn-sm', 'Conectar Google →');
+      a.href = BASE + '/auth/google';
+      b.appendChild(a);
+      main.appendChild(b);
+    }
+
+    main.appendChild(evNewForm());
+
+    if (EV.open) main.appendChild(evDetail(EV.open));
+
+    const listCard = el('div', 'card');
+    listCard.appendChild(el('h3', '', 'Eventos (' + EV.list.length + ')'));
+    if (!EV.list.length) {
+      listCard.appendChild(el('div', 'empty', 'Nenhum evento ainda — cria o primeiro aí em cima.'));
+    }
+    const box = el('div', 'list');
+    EV.list.forEach((ev) => box.appendChild(evRow(ev)));
+    listCard.appendChild(box);
+
+    const hint = el('div', 'tiny dim', 'Mídia fica no NAS em data/events/&lt;id&gt;/media · ' +
+      'posts publicados por PR em ' + esc((EV.site && EV.site.repo) || 'anabastos/anabastos.github.io'));
+    listCard.appendChild(hint);
+    main.appendChild(listCard);
+  }
+
+  function evNewForm() {
+    const card = el('div', 'card');
+    card.appendChild(el('h3', '', '➕ Novo evento'));
+    const form = el('div', 'ev-form');
+    const t = evInput('text', '', 'ex.: Sirikutico · Edição 2');
+    const d = evInput('date', (STATE && STATE.date) || '', null);
+    const h = evInput('time', '22:00', null);
+    const dur = evInput('number', 120, null, { min: 15, max: 1440, step: 15 });
+    const loc = evInput('text', '', 'ex.: R Boraceia 176 — Barra Funda');
+    form.appendChild(evField('Evento', t, 'wide'));
+    form.appendChild(evField('Data', d));
+    form.appendChild(evField('Hora', h));
+    form.appendChild(evField('Duração (min)', dur));
+    form.appendChild(evField('Local', loc, 'wide'));
+    card.appendChild(form);
+
+    const row = el('div', 'row wrap ev-actions');
+    const btn = el('button', 'btn-neon', EV.busy === 'create' ? 'criando…' : 'Criar evento + agenda');
+    btn.disabled = EV.busy === 'create';
+    btn.addEventListener('click', async () => {
+      if (EV.busy) return;
+      if (!t.value.trim()) { EV.status = '⚠️ dá um nome pro evento'; evRender(); return; }
+      EV.busy = 'create';
+      try {
+        const out = await evApi('/create', { title: t.value.trim(), date: d.value,
+          time: h.value, duration_min: Number(dur.value) || 120, local: loc.value.trim() });
+        evSet(out.event);
+        EV.open = out.event;
+        evSyncChips(out.event);
+        EV.status = out.warning ? '⚠️ ' + out.warning
+          : '✓ evento criado e lançado na agenda';
+        await evLoad();
+      } catch (e) {
+        EV.status = '⚠️ ' + e.message;
+      }
+      EV.busy = '';
+      evRender();
+    });
+    row.appendChild(btn);
+    row.appendChild(el('span', 'tiny dim', 'entra no Calendar com hora e duração'));
+    card.appendChild(row);
+    return card;
+  }
+
+  function evRow(ev) {
+    const item = el('div', 'item ev-item');
+    item.appendChild(el('div', 'when', esc(evWhen(ev))));
+    const what = el('div', 'what');
+    what.appendChild(el('b', '', esc(ev.title)));
+    const meta = el('div', 'meta');
+    const bits = [];
+    if (ev.local) bits.push(ev.local);
+    const nm = (ev.media || []).length;
+    if (nm) bits.push(nm + ' mídia' + (nm > 1 ? 's' : ''));
+    if (ev.publish && ev.publish.pr) bits.push('PR aberto');
+    if (ev.calendar && ev.calendar.status !== 'ok') bits.push('agenda pendente');
+    meta.innerHTML = esc(bits.join(' · '));
+    what.appendChild(meta);
+    item.appendChild(what);
+    const arrow = el('span', 'tiny dim', '›');
+    item.appendChild(arrow);
+    item.addEventListener('click', () => {
+      EV.open = ev;
+      EV.status = '';
+      evSyncChips(ev);
+      evRender();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    return item;
+  }
+
+  function evDetail(ev) {
+    const card = el('div', 'card ev-detail');
+    const head = el('div', 'row spread wrap');
+    const h = el('h3', '', '🎛️ ' + esc(ev.title));
+    head.appendChild(h);
+    const close = el('button', 'btn-sm', 'fechar ×');
+    close.addEventListener('click', () => { EV.open = null; EV.status = ''; evRender(); });
+    head.appendChild(close);
+    card.appendChild(head);
+
+    const calRow = el('div', 'row wrap ev-meta');
+    calRow.appendChild(evChip(ev.date + ' ' + ev.time + ' · ' + (ev.duration_min || 0) + 'min', 'neon'));
+    if (ev.local) calRow.appendChild(evChip(ev.local, 'cyan'));
+    const cst = (ev.calendar || {}).status || 'pendente';
+    calRow.appendChild(evChip(cst === 'ok' ? 'na agenda' : 'agenda ' + cst,
+      cst === 'ok' ? 'moss' : 'pink'));
+    card.appendChild(calRow);
+    if (cst !== 'ok') {
+      const link = el('button', 'btn-sm', 'lançar na agenda agora');
+      link.addEventListener('click', async () => {
+        try {
+          const out = await evApi('/calendar', { id: ev.id });
+          evSet(out.event);
+          EV.status = out.warning ? '⚠️ ' + out.warning : '✓ lançado na agenda';
+        } catch (e) { EV.status = '⚠️ ' + e.message; }
+        evRender();
+      });
+      card.appendChild(link);
+    }
+
+    // ---------------------------------------------------------------- editar
+    const edit = el('div', 'ev-form');
+    const eT = evInput('text', ev.title, null);
+    const eD = evInput('date', ev.date, null);
+    const eH = evInput('time', ev.time, null);
+    const eDur = evInput('number', ev.duration_min || 120, null, { min: 15, step: 15 });
+    const eL = evInput('text', ev.local, null);
+    edit.appendChild(evField('Título', eT, 'wide'));
+    edit.appendChild(evField('Data', eD));
+    edit.appendChild(evField('Hora', eH));
+    edit.appendChild(evField('Duração (min)', eDur));
+    edit.appendChild(evField('Local', eL, 'wide'));
+    card.appendChild(edit);
+    const actions = el('div', 'row wrap ev-actions');
+    const saveBtn = el('button', 'btn-sm', 'salvar dados');
+    saveBtn.addEventListener('click', async () => {
+      try {
+        const out = await evApi('/update', { id: ev.id, title: eT.value, date: eD.value,
+          time: eH.value, duration_min: Number(eDur.value) || 120, local: eL.value });
+        evSet(out.event);
+        EV.status = '✓ dados salvos (agenda não muda sozinha — use “lançar na agenda”)';
+      } catch (e) { EV.status = '⚠️ ' + e.message; }
+      evRender();
+    });
+    actions.appendChild(saveBtn);
+    card.appendChild(actions);
+
+    // ----------------------------------------------------------------- mídia
+    const sec = el('h3', 'ev-sec', '🖼️ Mídia (fica no NAS)');
+    card.appendChild(sec);
+    const up = document.createElement('input');
+    up.type = 'file';
+    up.multiple = true;
+    up.className = 'ev-file';
+    up.addEventListener('change', async () => {
+      const files = Array.prototype.slice.call(up.files || []);
+      if (!files.length) return;
+      EV.status = 'enviando ' + files.length + ' arquivo(s)…';
+      evRender();
+      try {
+        for (const f of files) {
+          if (f.size > 60 * 1024 * 1024) { EV.status = '⚠️ ' + f.name + ' passa de 60 MB'; continue; }
+          const dataUrl = await new Promise((res, rej) => {
+            const r = new FileReader();
+            r.onload = () => res(r.result);
+            r.onerror = () => rej(new Error('falha lendo ' + f.name));
+            r.readAsDataURL(f);
+          });
+          const out = await evApi('/media', { id: ev.id, filename: f.name, data: dataUrl });
+          evSet(out.event);
+        }
+        EV.status = '✓ mídia salva no NAS';
+      } catch (e) { EV.status = '⚠️ ' + e.message; }
+      evRender();
+    });
+    card.appendChild(up);
+
+    const grid = el('div', 'ev-thumbs');
+    (ev.media || []).forEach((m) => {
+      const box = el('div', 'ev-thumb');
+      const url = evMediaUrl(ev, m.filename);
+      if (m.kind === 'image') {
+        const img = document.createElement('img');
+        img.src = url; img.alt = m.filename;
+        box.appendChild(img);
+      } else if (m.kind === 'video') {
+        const v = document.createElement('video');
+        v.src = url; v.controls = true; v.preload = 'metadata';
+        box.appendChild(v);
+      } else if (m.kind === 'audio') {
+        const au = document.createElement('audio');
+        au.src = url; au.controls = true;
+        box.appendChild(au);
+      } else {
+        box.appendChild(el('div', 'ev-fileicon', '📄'));
+      }
+      const bar = el('div', 'ev-thumbbar');
+      bar.appendChild(el('span', 'tiny dim', esc(m.filename)));
+      const del = el('button', 'btn-x', '×');
+      del.title = 'remover';
+      del.addEventListener('click', async () => {
+        try {
+          const out = await evApi('/media/delete', { id: ev.id, filename: m.filename });
+          evSet(out.event);
+          EV.status = '✓ mídia removida';
+        } catch (e) { EV.status = '⚠️ ' + e.message; }
+        evRender();
+      });
+      bar.appendChild(del);
+      box.appendChild(bar);
+      grid.appendChild(box);
+    });
+    if (!(ev.media || []).length) grid.appendChild(el('div', 'empty', 'Sem mídia ainda.'));
+    card.appendChild(grid);
+
+    // ------------------------------------------------------------- post site
+    card.appendChild(el('h3', 'ev-sec', '🚀 Post no site (anabastos.me/dj)'));
+    const site = ev.site || {};
+    const sf = el('div', 'ev-form');
+    const sT = evInput('text', site.title || ev.title, null);
+    const sD = evInput('text', site.date_text || '', 'ex.: 22 de Novembro, 2026');
+    const sG = evInput('text', (site.genero || []).join(', '), 'ex.: Hardcore, Hardbass');
+    const sL = evInput('text', site.local || ev.local || '', null);
+    sf.appendChild(evField('Título no site', sT, 'wide'));
+    sf.appendChild(evField('Data escrita', sD));
+    sf.appendChild(evField('Gêneros (vírgula)', sG));
+    sf.appendChild(evField('Local no site', sL));
+
+    const imgs = (ev.media || []).filter((m) => m.kind === 'image');
+    const sel = document.createElement('select');
+    const none = document.createElement('option');
+    none.value = ''; none.textContent = 'sem capa';
+    sel.appendChild(none);
+    imgs.forEach((m) => {
+      const o = document.createElement('option');
+      o.value = m.filename; o.textContent = m.filename;
+      if ((site.image || '') === m.filename) o.selected = true;
+      sel.appendChild(o);
+    });
+    sf.appendChild(evField('Imagem de capa', sel, 'wide'));
+    const sI = evInput('text', site.instagram || '', 'https://instagram.com/p/…');
+    const sY = evInput('text', site.youtube || '', 'https://youtu.be/…');
+    const sS = evInput('text', site.soundcloud || '', 'https://soundcloud.com/djrambda/…');
+    sf.appendChild(evField('Instagram', sI, 'wide'));
+    sf.appendChild(evField('YouTube', sY, 'wide'));
+    sf.appendChild(evField('SoundCloud', sS, 'wide'));
+    card.appendChild(sf);
+
+    const chipsRow = el('div', 'row wrap ev-chips');
+    chipsRow.appendChild(el('span', 'field-label', 'conteúdo'));
+    EV.tags.forEach((tag) => {
+      const c = el('button', 'chip toggle' + (EV.chips[tag] ? ' on' : ''), esc(tag));
+      c.type = 'button';
+      c.addEventListener('click', () => {
+        EV.chips[tag] = !EV.chips[tag];
+        c.classList.toggle('on', EV.chips[tag]);
+      });
+      chipsRow.appendChild(c);
+    });
+    card.appendChild(chipsRow);
+
+    function collectSite() {
+      return {
+        title: sT.value, date_text: sD.value, local: sL.value, genero: sG.value,
+        content: EV.tags.filter((t) => EV.chips[t]), image: sel.value,
+        instagram: sI.value, youtube: sY.value, soundcloud: sS.value,
+      };
+    }
+
+    const pubRow = el('div', 'row wrap ev-actions');
+    const saveSite = el('button', 'btn-sm', 'salvar parâmetros');
+    saveSite.addEventListener('click', async () => {
+      try {
+        const out = await evApi('/update', { id: ev.id, site: collectSite() });
+        evSet(out.event);
+        EV.status = '✓ parâmetros salvos';
+      } catch (e) { EV.status = '⚠️ ' + e.message; }
+      evRender();
+    });
+    const pub = el('button', 'btn-neon', EV.busy === 'publish' ? 'publicando…' : 'Publicar no site (PR)');
+    pub.disabled = EV.busy === 'publish';
+    pub.addEventListener('click', async () => {
+      if (EV.busy) return;
+      EV.busy = 'publish';
+      EV.status = 'montando o PR…';
+      try {
+        await evApi('/update', { id: ev.id, site: collectSite() });
+        const out = await evApi('/publish', { id: ev.id });
+        evSet(out.event);
+        const p = out.event.publish || {};
+        EV.status = '✓ PR ' + (p.number ? '#' + p.number : '') +
+          (p.action === 'atualizado' ? ' atualizado — ' : ' criado — ') + (p.pr || '');
+      } catch (e) { EV.status = '⚠️ ' + e.message; }
+      EV.busy = '';
+      evRender();
+    });
+    pubRow.appendChild(saveSite);
+    pubRow.appendChild(pub);
+    card.appendChild(pubRow);
+
+    if (ev.publish && ev.publish.pr) {
+      const p = ev.publish;
+      const line = el('div', 'small');
+      line.innerHTML = 'PR: <a href="' + esc(p.pr) + '" target="_blank" rel="noreferrer">' +
+        esc(p.pr) + '</a> · ' + esc(p.action || '') + ' · ' + (p.files || 0) + ' arquivo(s)' +
+        ((p.skipped || []).length ? ' · fora do PR (>20 MB): ' + esc(p.skipped.join(', ')) : '');
+      card.appendChild(line);
+    }
+
+    // -------------------------------------------------------------- caderno
+    card.appendChild(el('h3', 'ev-sec', '🧠 Caderno — conceito, músicas, ideias'));
+    const ta = document.createElement('textarea');
+    ta.className = 'ev-notes';
+    ta.rows = 8;
+    ta.placeholder = 'Pensa aqui: conceito do set, músicas que quer testar, ideia de flyer…';
+    ta.value = ev.notes || '';
+    card.appendChild(ta);
+    const nStatus = el('div', 'tiny dim', 'salva sozinho');
+    nStatus.id = 'evNotesStatus';
+    card.appendChild(nStatus);
+    let timer = null;
+    ta.addEventListener('input', () => {
+      EV.notesDirty = true;
+      nStatus.textContent = 'escrevendo…';
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          await evApi('/notes', { id: ev.id, text: ta.value });
+          ev.notes = ta.value;
+          EV.notesDirty = false;
+          const s = $('#evNotesStatus');
+          if (s) s.textContent = 'salvo ' + new Date().toLocaleTimeString('pt-BR').slice(0, 5);
+        } catch (e) {
+          const s = $('#evNotesStatus');
+          if (s) s.textContent = '⚠️ ' + e.message;
+        }
+      }, 1000);
+    });
+
+    // ----------------------------------------------------------- referências
+    card.appendChild(el('h3', 'ev-sec', '🎧 Referências — Tidal, playlists, faixas'));
+    const refs = (ev.refs || []).slice();
+    const rBox = el('div', 'list');
+    refs.forEach((r, i) => {
+      const row = el('div', 'item ev-ref');
+      const main2 = el('div', 'what');
+      const title = (r.title || '(sem título)') + (r.artist ? ' — ' + r.artist : '');
+      main2.appendChild(el('b', '', esc(title)));
+      const meta2 = [EV_PLAT[r.platform] || EV_PLAT.link];
+      if (r.note) meta2.push(r.note);
+      main2.appendChild(el('div', 'meta', esc(meta2.join(' · '))));
+      row.appendChild(main2);
+      if (r.url) {
+        const a = el('a', 'chip neon', 'abrir ↗');
+        a.href = r.url; a.target = '_blank'; a.rel = 'noreferrer';
+        row.appendChild(a);
+      }
+      const del = el('button', 'btn-x', '×');
+      del.addEventListener('click', async () => {
+        const next = refs.filter((x, j) => j !== i);
+        try {
+          const out = await evApi('/refs', { id: ev.id, refs: next });
+          ev.refs = out.refs;
+          EV.status = '✓ referência removida';
+        } catch (e) { EV.status = '⚠️ ' + e.message; }
+        evRender();
+      });
+      row.appendChild(del);
+      rBox.appendChild(row);
+    });
+    if (!refs.length) rBox.appendChild(el('div', 'empty', 'Nenhuma referência ainda.'));
+    card.appendChild(rBox);
+
+    const rf = el('div', 'ev-form');
+    const rT = evInput('text', '', 'faixa / playlist');
+    const rA = evInput('text', '', 'artista');
+    const rU = evInput('text', '', 'https://tidal.com/playlist/…');
+    const rN = evInput('text', '', 'o que essa referência tem a ver');
+    rf.appendChild(evField('Título', rT));
+    rf.appendChild(evField('Artista', rA));
+    rf.appendChild(evField('Link', rU, 'wide'));
+    rf.appendChild(evField('Nota', rN, 'wide'));
+    card.appendChild(rf);
+    const addRef = el('button', 'btn-sm', '+ adicionar referência');
+    addRef.addEventListener('click', async () => {
+      if (!rT.value.trim() && !rU.value.trim()) return;
+      const next = refs.concat([{ title: rT.value.trim(), artist: rA.value.trim(),
+        url: rU.value.trim(), note: rN.value.trim() }]);
+      try {
+        const out = await evApi('/refs', { id: ev.id, refs: next });
+        EV.open.refs = out.refs;
+        EV.status = '✓ referência salva';
+      } catch (e) { EV.status = '⚠️ ' + e.message; }
+      evRender();
+    });
+    card.appendChild(addRef);
+
+    // ---------------------------------------------------------------- apagar
+    const danger = el('div', 'row wrap ev-actions ev-danger');
+    const delEv = el('button', 'btn-sm danger', 'apagar evento');
+    delEv.addEventListener('click', async () => {
+      if (!window.confirm('Apagar "' + ev.title + '"? (vai pra lixeira do QG)')) return;
+      try {
+        await evApi('/delete', { id: ev.id });
+        EV.open = null;
+        EV.status = '✓ evento apagado';
+        await evLoad();
+      } catch (e) { EV.status = '⚠️ ' + e.message; }
+      evRender();
+    });
+    danger.appendChild(delEv);
+    card.appendChild(danger);
+    return card;
+  }
+
   // --------------------------------------------------------------------- boot
   $('#tabs').addEventListener('click', (ev) => {
     const b = ev.target.closest('.tab');
     if (!b) return;
     TAB = b.dataset.tab;
+    if (TAB !== 'eventos') { EV.mounted = false; }
+    else { EV.loaded = false; EV.loading = false; }   // volta na aba = busca de novo
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === b));
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });

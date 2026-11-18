@@ -39,6 +39,7 @@ if HERE not in sys.path:
 
 import auth  # noqa: E402
 import collector  # noqa: E402
+import events as events_mod  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 BRT = timezone(timedelta(hours=-3))
@@ -263,6 +264,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/session":
             return self._json({"email": email, "auth": auth.status()})
 
+        if path == "/api/events":
+            return self._json({"ok": True, "events": events_mod.load_all(),
+                               "calendar": events_mod.calendar_state(),
+                               "content_tags": events_mod.CONTENT_TAGS,
+                               "site": {"repo": CFG.get("site_repo",
+                                                        "anabastos/anabastos.github.io"),
+                                        "branch": CFG.get("site_branch", "master")}})
+
+        if path.startswith("/api/events/media/"):
+            eid, _, fname = path[len("/api/events/media/"):].partition("/")
+            return self.event_media(eid, fname)
+
         if path == "/logout":
             return self._redirect(f"{BASE}/login", cookie=self._clear_cookie())
 
@@ -272,6 +285,8 @@ class Handler(BaseHTTPRequestHandler):
     def route_post(self) -> None:
         path = self._path()
         length = int(self.headers.get("Content-Length") or 0)
+        if length > 96 * 1024 * 1024:
+            return self._json({"ok": False, "error": "arquivo grande demais (máx. 60 MB)"}, 413)
         raw = self.rfile.read(length) if length else b""
         try:
             body = json.loads(raw or b"{}")
@@ -310,6 +325,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/todo/toggle":
             return self.todo_toggle(body)
+
+        if path.startswith("/api/events"):
+            return self.events_post(path, body)
 
         return self._json({"ok": False, "error": "rota desconhecida"}, 404)
 
@@ -408,6 +426,60 @@ class Handler(BaseHTTPRequestHandler):
         todos = collector.build_todos()
         log(f"todo: {tid} → {'feito' if want_done else 'aberto'}")
         return self._json({"ok": True, "todos": todos})
+
+    # ----------------------------------------------------------------- eventos
+    def event_media(self, eid: str, fname: str) -> None:
+        from urllib.parse import unquote
+        try:
+            path = events_mod.media_path(eid, unquote(fname))
+        except ValueError as exc:
+            return self._send(404, str(exc).encode())
+        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        with open(path, "rb") as fh:
+            data = fh.read()
+        self._send(200, data, ctype)
+
+    def events_post(self, path: str, body: dict) -> None:
+        eid = str(body.get("id") or "")
+        try:
+            if path == "/api/events/create":
+                ev = events_mod.create(body)
+                return self._json({"ok": True, "event": ev,
+                                   "warning": ev.pop("calendar_warning", "")})
+            if path == "/api/events/update":
+                return self._json({"ok": True, "event": events_mod.update(eid, body)})
+            if path == "/api/events/media":
+                item = events_mod.media_save(eid, body.get("filename", ""),
+                                             body.get("data", ""))
+                return self._json({"ok": True, "media": item,
+                                   "event": events_mod.load(eid)})
+            if path == "/api/events/media/delete":
+                out = events_mod.media_delete(eid, body.get("filename", ""))
+                return self._json({"ok": True, **out, "event": events_mod.load(eid)})
+            if path == "/api/events/notes":
+                out = events_mod.notes_save(eid, body.get("text", ""))
+                return self._json(out)
+            if path == "/api/events/refs":
+                refs = events_mod.refs_save(eid, body.get("refs") or [])
+                return self._json({"ok": True, "refs": refs})
+            if path == "/api/events/calendar":
+                ev = events_mod.load(eid)
+                err = events_mod.calendar_insert(ev)
+                return self._json({"ok": not err, "warning": err,
+                                   "event": events_mod.load(eid),
+                                   "calendar": events_mod.calendar_state()})
+            if path == "/api/events/publish":
+                ev = events_mod.publish(eid, CFG)
+                log(f"evento {eid}: PR {ev.get('publish', {}).get('pr', '')}")
+                return self._json({"ok": True, "event": ev})
+            if path == "/api/events/delete":
+                events_mod.delete(eid)
+                return self._json({"ok": True})
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 502)
+        return self._json({"ok": False, "error": "rota de evento desconhecida"}, 404)
 
     # ------------------------------------------------------------------ static
     def serve_static(self, rel: str) -> None:

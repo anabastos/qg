@@ -38,7 +38,8 @@ AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 SCOPES = ("openid email profile "
-          "https://www.googleapis.com/auth/calendar.readonly")
+          "https://www.googleapis.com/auth/calendar.readonly "
+          "https://www.googleapis.com/auth/calendar.events")
 
 
 # --------------------------------------------------------------------- config
@@ -248,6 +249,7 @@ def _mirror_hermes(tokens: dict) -> None:
     if not tokens.get("refresh_token") or not tokens.get("_client_id"):
         return
     expiry = time.time() + int(tokens.get("expires_in", 3600)) - 60
+    scopes = (tokens.get("scope") or "").split() or ["https://www.googleapis.com/auth/calendar"]
     payload = {
         "token": tokens.get("access_token", ""),
         "access_token": tokens.get("access_token", ""),
@@ -255,7 +257,7 @@ def _mirror_hermes(tokens: dict) -> None:
         "token_uri": TOKEN_URL,
         "client_id": tokens["_client_id"],
         "client_secret": tokens["_client_secret"],
-        "scopes": ["https://www.googleapis.com/auth/calendar"],
+        "scopes": scopes,
         "universe_domain": "googleapis.com",
         "account": "",
         "expiry": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expiry)),

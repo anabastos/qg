@@ -94,4 +94,36 @@ Logar sem Google (local): `curl -X POST localhost:8792/qg/auth/token -d '{"key":
   e a leitura completa (mesmo texto do relatório diário).
 - **Tarefas** — o `ana-todo.md` com marcar/desmarcar (mesmo arquivo do Hermes).
 - **Trânsitos** — lua, eclipses, trânsitos do dia, estações e aspectos de fundo.
+- **Eventos** — cadastro de rolê (título, data, hora, duração, local), mídia no
+  NAS, parâmetros do post e publicação em `anabastos.me/dj` por PR, com caderno
+  de brainstorm e referências musicais (Tidal, Spotify, YouTube, SoundCloud).
 - **Caixa** — e-mails das 3 contas (24 h) e WhatsApp (no vácuo + conversas).
+
+## Eventos (aba `eventos`)
+
+Um evento é uma pasta em `data/events/<id>/` (volume do NAS, `data/` é gitignored):
+
+```
+event.json   dados + parâmetros do post no site
+notes.md     caderno de brainstorm (autosave a cada 1 s de pausa)
+refs.json    referências musicais (plataforma detectada pelo domínio)
+media/       originais — imagens, vídeos, áudios
+```
+
+- **Agenda**: `events.calendar_insert()` cria o evento no Google Calendar com
+  hora + duração (`calendar.events`, escrita). Sem token, o evento fica salvo com
+  `calendar.status = pendente` e a aba mostra o convite para conectar o Google;
+  o botão *lançar na agenda agora* tenta de novo.
+- **Mídia**: upload em base64 por `POST /api/events/media` (limite 60 MB/arquivo),
+  os arquivos **não saem do NAS** — só imagens (e vídeo/áudio até 20 MB) são
+  copiados pro repo na hora de publicar; o resto fica listado em `publish.skipped`.
+- **Publicação**: `POST /api/events/publish` cria/atualiza o branch
+  `evento/<slug>-<aaaammdd>` em `site_repo`, commita a mídia em
+  `dj/assets/eventos/<slug>/` e a entrada nova em `dj/content/eventos.json`
+  (append — o site faz `reverse()`, então o mais novo aparece primeiro), e abre
+  **um PR** (nunca push em `master`). Republicar atualiza a mesma entrada pelo
+  campo `id` e reaproveita o PR aberto.
+- **Caderno**: texto livre por evento + referências (`title`, `artist`, `url`,
+  `note`) com ícone por plataforma. Nada disso é publicado no site.
+- Token do GitHub: `/opt/data/secrets/github-token` (escopo `repo`), usado pela
+  API REST — o container não precisa do `gh` no PATH.
