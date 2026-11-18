@@ -135,6 +135,23 @@
   }
 
   async function boot() {
+    // aba e resultado do login do Whering vêm na query (?tab=guardaroupa&wh=ok)
+    const qs = new URLSearchParams(location.search);
+    const wantTab = qs.get('tab');
+    if (wantTab) {
+      TAB = wantTab;
+      document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === wantTab));
+    }
+    if (qs.get('wh') === 'ok') {
+      WH.status = '✓ conta do Whering conectada — agora dá pra apagar e adicionar';
+      WH.statusOk = true;
+    } else if (qs.get('wh') === 'erro') {
+      WH.status = '⚠️ ' + (qs.get('m') || 'não deu pra conectar o Whering');
+      WH.statusOk = false;
+    }
+    if (wantTab || qs.get('wh')) {
+      try { history.replaceState(null, '', BASE + '/'); } catch (e) { /* noop */ }
+    }
     try {
       const data = await fetchState();
       if (!data) { setTimeout(boot, 4000); return; }
@@ -159,6 +176,7 @@
       if (TAB === 'tabs' && SH.mounted && SH.loaded) return;
       if (TAB === 'roteiros' && WR.mounted && WR.loaded) return;
       if (TAB === 'midia' && MK.mounted && MK.loaded) return;
+      if (TAB === 'guardaroupa' && WH.mounted && WH.loaded) return;
     }
     FORCE_RENDER = false;
     const main = $('#main');
@@ -173,7 +191,7 @@
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
       tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
       eventos: renderEventos, tabs: renderTabs, roteiros: renderWriter,
-      midia: renderMidiaKit,
+      midia: renderMidiaKit, guardaroupa: renderGuardaRoupa,
     }[TAB];
     view(main);
     $('#footer').textContent = 'QG · dados de ' + (STATE.generated_at || '').slice(11, 16) +
@@ -2926,6 +2944,344 @@
     return card;
   }
 
+  // ------------------------------------------------------------- Guarda-roupa
+  // Espelho do Whering: leitura vem do sync local (/opt/data/wardrobe/anapbastos),
+  // escrita (apagar/adicionar) vai pela API deles depois do login Google — o token
+  // do Firebase fica no servidor, nunca no navegador.
+  const WH = { data: null, loaded: false, loading: false, mounted: false,
+    q: '', cat: '', cor: '', fav: false, unused: false, open: null, busy: '',
+    status: '', statusOk: true, formOpen: false,
+    form: { cat: '', cores: '', tags: '', marca: '' } };
+
+  async function whLoad() {
+    const res = await fetch(API + '/whering', { headers: { Accept: 'application/json' } });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    WH.data = data;
+  }
+
+  async function whPost(path, body) {
+    const res = await fetch(API + '/whering' + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.ok === false) {
+      const err = new Error((data && data.error) || ('HTTP ' + res.status));
+      err.needsLogin = !!(data && data.needs_login);
+      throw err;
+    }
+    return data;
+  }
+
+  function whRender() {
+    if (TAB !== 'guardaroupa') return;
+    const main = $('#main');
+    main.innerHTML = '';
+    renderGuardaRoupa(main);
+  }
+
+  const whTok = () => (QG_TOKEN ? '?t=' + encodeURIComponent(QG_TOKEN) : '');
+  const whThumb = (id) => BASE + '/api/whering/thumb/' + encodeURIComponent(id) + whTok();
+  const whFull = (id) => BASE + '/api/whering/img/' + encodeURIComponent(id) + whTok();
+  const whPieceUrl = (id) => 'https://app.whering.co.uk/profile/anapbastos/pieces/' + encodeURIComponent(id);
+  const whCor = (p) => (p.cores || []).map((c) => c.nome).filter(Boolean);
+
+  function whFiltered() {
+    const d = WH.data || { pieces: [] };
+    const q = WH.q.trim().toLowerCase();
+    return (d.pieces || []).filter((p) => {
+      if (WH.cat && p.categoria !== WH.cat) return false;
+      if (WH.cor && !(p.cores || []).some((c) => c.nome === WH.cor)) return false;
+      if (WH.fav && !p.favorito) return false;
+      if (WH.unused && p.vezes_usado !== 0) return false;
+      if (!q) return true;
+      const blob = [p.categoria, p.subcategoria, p.grupo, p.marca, p.ocasiao,
+        (p.tags || []).join(' '), whCor(p).join(' ')].join(' ').toLowerCase();
+      return blob.indexOf(q) >= 0;
+    });
+  }
+
+  function whPill(label, on, onclick) {
+    const b = el('button', 'chip toggle' + (on ? ' on' : ''), esc(label));
+    b.type = 'button';
+    b.addEventListener('click', onclick);
+    return b;
+  }
+
+  function whDetail(p) {
+    const card = el('div', 'card wh-detail');
+    const row = el('div', 'row wrap');
+    const img = el('img', 'wh-big');
+    img.src = whFull(p.id);
+    img.alt = p.categoria;
+    img.loading = 'lazy';
+    row.appendChild(img);
+    const info = el('div', 'wh-info');
+    info.innerHTML = `<div class="wh-cat">${esc(p.categoria || 'sem categoria')}</div>
+      <div class="small muted">${esc(p.grupo || '')}${p.subcategoria ? ' · ' + esc(p.subcategoria) : ''}</div>
+      <div class="row wrap" style="margin-top:8px">${(p.cores || []).map((c) =>
+        `<span class="chip">${c.hex ? `<span class="wh-dot" style="background:${esc(c.hex)}"></span>` : ''}${esc(c.nome)}</span>`).join('')}</div>
+      ${p.marca ? `<div class="small" style="margin-top:8px">marca: <b>${esc(p.marca)}</b></div>` : ''}
+      ${(p.tags || []).length ? `<div class="row wrap" style="margin-top:8px">${p.tags.slice(0, 12)
+        .map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
+      <div class="tiny dim" style="margin-top:8px">usada ${p.vezes_usado || 0}x${p.favorito ? ' · ⭐ favorita' : ''}</div>
+      ${p.comentarios ? `<div class="small muted" style="margin-top:6px">${esc(p.comentarios)}</div>` : ''}`;
+    row.appendChild(info);
+    card.appendChild(row);
+
+    const acts = el('div', 'row wrap ev-actions');
+    const ext = el('a', 'btn-sm', 'abrir na Whering ↗');
+    ext.href = whPieceUrl(p.id); ext.target = '_blank'; ext.rel = 'noopener';
+    acts.appendChild(ext);
+    const close = el('button', 'btn-sm', 'fechar');
+    close.addEventListener('click', () => { WH.open = null; whRender(); });
+    acts.appendChild(close);
+    const del = el('button', 'btn-sm danger', WH.busy === 'del' ? 'apagando…' : 'apagar peça');
+    del.disabled = !!WH.busy;
+    del.addEventListener('click', async () => {
+      if (WH.busy) return;
+      if (!confirm('Apagar “' + (p.categoria || p.id) + '” da conta do Whering? Isso é definitivo.')) return;
+      WH.busy = 'del';
+      try {
+        const out = await whPost('/delete', { id: p.id });
+        WH.data.pieces = (WH.data.pieces || []).filter((x) => x.id !== p.id);
+        WH.open = null;
+        WH.status = '✓ peça apagada do Whering'; WH.statusOk = true;
+        whLoad().catch(() => {});
+        if (out.categorias) { WH.data.categorias = out.categorias; WH.data.cores = out.cores; }
+      } catch (e) {
+        WH.status = '⚠️ ' + e.message; WH.statusOk = false;
+      }
+      WH.busy = '';
+      whRender();
+    });
+    acts.appendChild(del);
+    card.appendChild(acts);
+    return card;
+  }
+
+  function whCard(p) {
+    const card = el('button', 'wh-piece' + (WH.open === p.id ? ' on' : ''));
+    card.type = 'button';
+    card.innerHTML = `<div class="wh-shot"><img src="${whThumb(p.id)}" alt="${esc(p.categoria)}" loading="lazy"></div>
+      <div class="wh-meta">
+        <div class="wh-name">${esc(p.categoria || '—')}</div>
+        <div class="wh-sub">${esc(whCor(p).slice(0, 2).join(' · ')) || esc(p.grupo || '')}</div>
+      </div>
+      ${p.favorito ? '<span class="wh-star">★</span>' : ''}`;
+    card.addEventListener('click', () => {
+      WH.open = WH.open === p.id ? null : p.id;
+      whRender();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    return card;
+  }
+
+  function whAddCard() {
+    const d = WH.data || {};
+    const auth = d.auth || {};
+    const card = el('div', 'card');
+    card.appendChild(el('h3', '', '➕ adicionar peça'));
+    if (!auth.connected) {
+      card.appendChild(el('div', 'empty',
+        'Pra adicionar ou apagar de verdade na conta, conecte o Google do Whering.'));
+      const btn = el('button', 'btn-sm');
+      btn.textContent = 'entrar com Google no Whering';
+      btn.addEventListener('click', () => { location.href = BASE + '/auth/whering'; });
+      const row = el('div', 'row wrap ev-actions');
+      row.appendChild(btn);
+      card.appendChild(row);
+      return card;
+    }
+    card.appendChild(el('div', 'small muted',
+      'A Whering ainda não aceita peça nova por aqui enquanto eu não descobrir o envio da foto — ' +
+      'o formulário fica salvo e te aviso quando funcionar.'));
+    const form = el('div', 'ev-form wh-form');
+    const mk = (label, key, ph, wide) => {
+      const f = el('label', 'field' + (wide ? ' wide' : ''));
+      f.innerHTML = `<span class="field-label">${esc(label)}</span>`;
+      const inp = el('input');
+      inp.type = 'text'; inp.placeholder = ph || '';
+      inp.value = WH.form[key] || '';
+      inp.addEventListener('input', () => { WH.form[key] = inp.value; });
+      f.appendChild(inp);
+      return f;
+    };
+    form.appendChild(mk('categoria', 'cat', 'ex.: mini-skirt'));
+    form.appendChild(mk('cores', 'cores', 'ex.: black, silver'));
+    form.appendChild(mk('tags', 'tags', 'ex.: nightout, leather'));
+    form.appendChild(mk('marca', 'marca', 'opcional'));
+    card.appendChild(form);
+    const row = el('div', 'row wrap ev-actions');
+    const go = el('button', 'btn-neon', WH.busy === 'add' ? 'enviando…' : 'criar na Whering');
+    go.disabled = !!WH.busy;
+    go.addEventListener('click', async () => {
+      if (WH.busy) return;
+      const fields = {};
+      Object.keys(WH.form).forEach((k) => {
+        const v = (WH.form[k] || '').trim();
+        if (!v) return;
+        fields[k === 'cores' || k === 'tags' ? k : k] = (k === 'cores' || k === 'tags')
+          ? v.split(',').map((s) => s.trim()).filter(Boolean) : v;
+      });
+      if (!Object.keys(fields).length) { WH.status = '⚠️ preencha ao menos a categoria'; WH.statusOk = false; whRender(); return; }
+      WH.busy = 'add';
+      try {
+        const out = await whPost('/create', { fields });
+        WH.status = '✓ criada: ' + JSON.stringify(out.whering).slice(0, 180);
+        WH.statusOk = true;
+        whLoad().catch(() => {});
+      } catch (e) {
+        WH.status = '⚠️ ' + e.message; WH.statusOk = false;
+      }
+      WH.busy = '';
+      whRender();
+    });
+    row.appendChild(go);
+    const cancel = el('button', 'btn-sm', 'limpar');
+    cancel.addEventListener('click', () => {
+      WH.form = { cat: '', cores: '', tags: '', marca: '' };
+      whRender();
+    });
+    row.appendChild(cancel);
+    card.appendChild(row);
+    return card;
+  }
+
+  function renderGuardaRoupa(main) {
+    WH.mounted = true;
+    if (!WH.loaded && !WH.loading) {
+      WH.loading = true;
+      whLoad().then(() => { WH.loaded = true; WH.loading = false; whRender(); })
+        .catch((e) => {
+          WH.loading = false;
+          main.innerHTML = '';
+          main.appendChild(el('div', 'banner', '⚠️ ' + esc(e.message || String(e))));
+        });
+    }
+    if (!WH.loaded) {
+      main.appendChild(el('div', 'card',
+        '<div class="skel" style="width:40%"></div><div class="skel" style="width:72%"></div>' +
+        '<div class="skel" style="width:30%"></div>'));
+      return;
+    }
+
+    const d = WH.data || {};
+    const auth = d.auth || {};
+    const head = el('div', 'card tight');
+    const row = el('div', 'row spread wrap');
+    row.appendChild(el('h3', '', '👚 Guarda-roupa'));
+    const link = el('a', 'btn-sm', 'Whering ↗');
+    link.href = 'https://app.whering.co.uk/profile/anapbastos/pieces';
+    link.target = '_blank'; link.rel = 'noopener';
+    row.appendChild(link);
+    head.appendChild(row);
+    head.appendChild(el('div', 'small muted',
+      `<b>${(d.total || 0)}</b> peça(s) · espelho de ${esc(d.atualizado || '').replace('T', ' ').slice(0, 16)}`));
+
+    const acts = el('div', 'row wrap ev-actions');
+    if (auth.connected) {
+      const out = el('span', 'chip neon', '✓ Whering conectado');
+      acts.appendChild(out);
+      const relog = el('a', 'btn-sm', 'trocar conta Google');
+      relog.href = BASE + '/auth/whering';
+      acts.appendChild(relog);
+    } else {
+      const btn = el('a', 'btn-neon', 'entrar com Google no Whering');
+      btn.href = BASE + '/auth/whering';
+      acts.appendChild(btn);
+    }
+    const syncBtn = el('button', 'btn-sm', WH.busy === 'sync' ? 'sincronizando…' : '↻ sincronizar Whering');
+    syncBtn.disabled = !!WH.busy;
+    syncBtn.addEventListener('click', async () => {
+      if (WH.busy) return;
+      WH.busy = 'sync';
+      whRender();
+      try {
+        const out = await whPost('/sync', {});
+        WH.data = Object.assign({}, WH.data, out);
+        WH.status = '✓ sync: ' + (out.total || 0) + ' peça(s)'; WH.statusOk = true;
+      } catch (e) { WH.status = '⚠️ ' + e.message; WH.statusOk = false; }
+      WH.busy = '';
+      whRender();
+    });
+    acts.appendChild(syncBtn);
+    head.appendChild(acts);
+    if (WH.status) head.appendChild(el('div', 'banner' + (WH.statusOk ? ' ok' : ''), esc(WH.status)));
+    main.appendChild(head);
+
+    if (WH.open) {
+      const p = (d.pieces || []).find((x) => x.id === WH.open);
+      if (p) main.appendChild(whDetail(p));
+    }
+    main.appendChild(whAddCard());
+
+    const bar = el('div', 'card tight wh-bar');
+    const search = el('input', 'wh-search');
+    search.type = 'search';
+    search.placeholder = 'buscar por peça, cor, tag, marca…';
+    search.value = WH.q;
+    search.addEventListener('input', () => { WH.q = search.value; whGridRefresh(); });
+    bar.appendChild(search);
+
+    const selects = el('div', 'row wrap');
+    const catSel = el('select', 'wh-select');
+    catSel.innerHTML = '<option value="">todas as categorias</option>' +
+      (d.categorias || []).map((c) =>
+        `<option value="${esc(c.nome)}"${WH.cat === c.nome ? ' selected' : ''}>${esc(c.nome)} (${c.count})</option>`).join('');
+    catSel.addEventListener('change', () => { WH.cat = catSel.value; WH.open = null; whRender(); });
+    selects.appendChild(catSel);
+    const corSel = el('select', 'wh-select');
+    corSel.innerHTML = '<option value="">todas as cores</option>' +
+      (d.cores || []).map((c) =>
+        `<option value="${esc(c.nome)}"${WH.cor === c.nome ? ' selected' : ''}>${esc(c.nome)} (${c.count})</option>`).join('');
+    corSel.addEventListener('change', () => { WH.cor = corSel.value; WH.open = null; whRender(); });
+    selects.appendChild(corSel);
+    bar.appendChild(selects);
+
+    const toggles = el('div', 'row wrap');
+    toggles.appendChild(whPill('⭐ favoritas', WH.fav, () => { WH.fav = !WH.fav; WH.open = null; whRender(); }));
+    toggles.appendChild(whPill('nunca usadas', WH.unused, () => { WH.unused = !WH.unused; WH.open = null; whRender(); }));
+    const clear = el('button', 'chip toggle', 'limpar filtros');
+    clear.type = 'button';
+    clear.addEventListener('click', () => {
+      WH.q = ''; WH.cat = ''; WH.cor = ''; WH.fav = false; WH.unused = false; WH.open = null;
+      whRender();
+    });
+    toggles.appendChild(clear);
+    bar.appendChild(toggles);
+    main.appendChild(bar);
+
+    const gridWrap = el('div', '');
+    gridWrap.id = 'whGridWrap';
+    main.appendChild(gridWrap);
+    whGridFill();
+  }
+
+  function whGridFill() {
+    const wrap = $('#whGridWrap');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const list = whFiltered();
+    const count = el('div', 'small muted wh-count', `<b>${list.length}</b> peça(s) na tela`);
+    wrap.appendChild(count);
+    if (!list.length) {
+      wrap.appendChild(el('div', 'card', '<div class="empty">Nada com esse filtro.</div>'));
+      return;
+    }
+    const grid = el('div', 'wh-grid');
+    list.forEach((p) => grid.appendChild(whCard(p)));
+    wrap.appendChild(grid);
+  }
+
+  function whGridRefresh() {
+    whGridFill();
+  }
+
+
   $('#tabs').addEventListener('click', (ev) => {
     const b = ev.target.closest('.tab');
     if (!b) return;
@@ -2938,6 +3294,7 @@
     if (TAB !== 'roteiros') { WR.mounted = false; }
     else if (!WR.open) { WR.loaded = false; WR.loading = false; }
     if (TAB !== 'midia') { MK.mounted = false; } else { MK.loaded = false; MK.loading = false; }
+    if (TAB !== 'guardaroupa') { WH.mounted = false; } else { WH.loaded = false; WH.loading = false; }
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === b));
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });

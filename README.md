@@ -2,10 +2,11 @@
 
 App web pessoal da Ana, dentro de `https://app.portellolabs.co/qg`.
 
-Dez abas num lugar só: o dia (clima, roupa, agenda com hora de sair, ciclo,
+Onze abas num lugar só: o dia (clima, roupa, agenda com hora de sair, ciclo,
 trânsitos), tarefas e a caixa (e-mails + WhatsApp) — mais a parte de trabalho:
-**eventos** (agenda + mídia + post no site), **mídia kit** do site, **tabs/sheets**
-e **roteiros** escritos por conversa.
+**eventos** (agenda + mídia + post no site), **mídia kit** do site, **tabs/sheets**,
+**roteiros** escritos por conversa e o **guarda-roupa** (o Whering dela, com
+apagar/adicionar peça depois do login Google).
 
 ## Telas
 
@@ -80,6 +81,21 @@ nada, e tem "marcar/desmarcar todas" por categoria.
 
 ![Aba Mídia](docs/screenshots/midia.webp)
 
+### Guarda-roupa — o Whering aqui dentro
+As 165 peças do Whering da Ana (`anapbastos`) com miniatura, busca, filtro por
+categoria/cor, favoritas e "nunca usadas". A lista vem do sync local
+(`/opt/data/wardrobe/anapbastos`, gerado pelo `whering_sync.py`); o botão
+**↻ sincronizar** roda o sync de novo.
+
+Para **apagar** (e, quando o formato de criação estiver descoberto, **adicionar**)
+a peça na conta de verdade: **entrar com Google no Whering** — o QG faz o OAuth
+dele, troca o `id_token` do Google por um token do Firebase da Whering
+(`accounts:signInWithIdp`) e guarda **só o `refreshToken`** em
+`/opt/data/secrets/whering-token.json`. A senha da Whering nunca passa por aqui, e
+o `uid` é conferido no login (token de outra conta é recusado).
+
+![Aba Guarda-roupa](docs/screenshots/guardaroupa.webp)
+
 ### Tabs — violão, teclado, ukulele
 Link ou PDF, com tags de instrumento, dificuldade e as suas. Filtro: OU dentro da
 categoria, E entre categorias.
@@ -100,9 +116,9 @@ resposta).
 
 ### No celular
 
-| Hoje | Mídia |
-|---|---|
-| <img src="docs/screenshots/hoje-mobile.webp" width="260" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="260" alt="Mídia no celular"> |
+| Hoje | Mídia | Guarda-roupa |
+|---|---|---|
+| <img src="docs/screenshots/hoje-mobile.webp" width="200" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="200" alt="Mídia no celular"> | <img src="docs/screenshots/guardaroupa-mobile.webp" width="200" alt="Guarda-roupa no celular"> |
 
 ## Como roda
 
@@ -216,6 +232,27 @@ thumbs/        webp 1400px (PIL) e poster de vídeo (ffmpeg)
   e editor por item (título/legenda/crédito/tags, publicar no site, ↑↓ ordem,
   abrir original, copiar link, remover → lixeira).
 
+## Guarda-roupa (aba `guardaroupa`)
+
+`whering.py` · espelho em `/opt/data/wardrobe/anapbastos` (`QG_WARDROBE_DIR` move):
+
+- **Leitura** — `pieces.json` + `summary.json` do `/opt/data/scripts/whering_sync.py`
+  (a API pública da Whering, perfil `anapbastos`). Nada é digitado à mão: o botão
+  `↻ sincronizar` roda o script e relê.
+- **Miniaturas** — `GET /api/whering/thumb/<id>` (webp 360px) e `/api/whering/img/<id>`
+  (cheia). As duas aceitam `?t=<token>` porque o `<img>` não manda header; a imagem
+  vem do `img/` local quando existe, senão é baixada da Whering e guardada em
+  `cache/` (miniatura em `cache/thumbs/`, PIL do venv de health).
+- **Escrita** — `DELETE /api/whering/delete` (rota por trás do login) e
+  `POST /api/whering/create`. Autenticação: **OAuth do QG com escopo só de
+  identidade** (`/auth/whering` → `state=wh:…` → mesmo `/auth/callback`), trocado
+  por token do Firebase via `accounts:signInWithIdp`; fica no servidor apenas o
+  `refreshToken` (`/opt/data/secrets/whering-token.json`, 0600) e o `uid` é
+  conferido contra `PCOvgx9CW3ffWdEYmBsXfMZzZpC2`. O `id_token` do Firebase (1 h) é
+  renovado por `securetoken.googleapis.com`.
+- Ao apagar, a peça sai também do espelho local (senão ela voltaria no próximo
+  `/api/whering`); a confirmação é um `confirm()` no card de detalhe.
+
 ## Operação
 
 | o quê | onde |
@@ -258,6 +295,10 @@ Logar sem Google (local): `curl -X POST localhost:8792/qg/auth/token -d '{"key":
   (no NAS), com filtro por tags.
 - **Roteiros** — content writer: projeto + conversa, e o roteiro em markdown vai
   sendo reescrito a cada mensagem.
+- **Guarda-roupa** — as peças do Whering com miniatura, busca, filtros (categoria,
+  cor, favoritas, nunca usadas) e detalhe com "abrir na Whering"; com o Google
+  conectado, apaga a peça de verdade (e adiciona, quando o envio de foto estiver
+  resolvido).
 - **Inbox** — e-mails das 3 contas (24 h) e WhatsApp (no vácuo + conversas).
 
 ## Eventos (aba `eventos`)

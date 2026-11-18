@@ -32,7 +32,7 @@ import time
 import traceback
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -44,10 +44,13 @@ import events as events_mod  # noqa: E402
 import sheets as sheets_mod  # noqa: E402
 import writer as writer_mod  # noqa: E402
 import mediakit as mk_mod  # noqa: E402
+import whering as wh_mod  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 BRT = timezone(timedelta(hours=-3))
 COOKIE = "qg_sid"
+WH_STATE = "wh:"          # prefixo de state do OAuth que serve só pro Whering
+WH_SCOPES = "openid email profile"
 
 CFG = auth.load_config()
 BASE = auth.base_path(CFG)
@@ -253,11 +256,30 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/auth/callback":
             return self.auth_callback()
 
+        if path == "/auth/whering":
+            # mesmo redirect_uri (o único registrado no Console): o que muda é o
+            # state com prefixo "wh:" e o escopo, que aqui é só identidade.
+            if not self._session_email():
+                return self._redirect(f"{BASE}/login")
+            try:
+                url = auth.authorize_url(WH_STATE + auth.state_token(),
+                                         scope=WH_SCOPES, prompt="select_account",
+                                         login_hint="")
+            except Exception as exc:  # noqa: BLE001
+                return self._send(400, f"Google sem cliente OAuth configurado: {esc(str(exc))}".encode())
+            return self._redirect(url)
+
         if path in ("/login", "/login/"):
             return self._send(200, self.login_page().encode(), "text/html; charset=utf-8")
 
         if path.startswith("/static/"):
             return self.serve_static(path[len("/static/"):])
+
+        # imagem de peça do guarda-roupa: <img> não manda header, aceita ?t=
+        if path.startswith("/api/whering/img/"):
+            return self.whering_img(path[len("/api/whering/img/"):])
+        if path.startswith("/api/whering/thumb/"):
+            return self.whering_img(path[len("/api/whering/thumb/"):], thumb=True)
 
         # ------------------------------------------------- mídia kit (público)
         # O site anabastos.me/dj consome daqui: nada disso exige sessão.
@@ -308,6 +330,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/mediakit":
             return self._json({"ok": True, **mk_mod.list_public()})
+
+        if path == "/api/whering":
+            return self._json(wh_mod.payload())
 
         if path == "/api/events":
             return self._json({"ok": True, "events": events_mod.load_all(),
@@ -411,6 +436,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/mediakit"):
             return self.mk_post(path, body)
 
+        if path.startswith("/api/whering"):
+            return self.whering_post(path, body)
+
         return self._json({"ok": False, "error": "rota desconhecida"}, 404)
 
     # ------------------------------------------------------------ login/callback
@@ -440,10 +468,18 @@ class Handler(BaseHTTPRequestHandler):
         err = (qs.get("error") or [""])[0]
         if err:
             return self._send(400, f"Google devolveu erro: {esc(err)}".encode())
+        # o login do Whering reaproveita este callback (é o único redirect registrado):
+        # o prefixo do state diz que o token é pra lá, não pra agenda.
+        want_wh = state.startswith(WH_STATE)
+        if want_wh:
+            state = state[len(WH_STATE):]
         if not auth.state_ok(state):
             return self._send(400, b"state invalido ou expirado (tente de novo)")
         if not code:
             return self._send(400, b"sem code")
+
+        if want_wh:
+            return self.whering_callback(code)
 
         try:
             tokens = auth.exchange_code(code)
@@ -469,6 +505,27 @@ class Handler(BaseHTTPRequestHandler):
         log(f"login OK: {email}")
         start_refresh("login")
         return self._redirect(f"{BASE}/", cookie=self._session_cookie(email))
+
+    def whering_callback(self, code: str) -> None:
+        """Volta do consent do Google: vira token do Firebase da conta Whering."""
+        back = f"{BASE}/?tab=guardaroupa"
+        try:
+            tokens = auth.exchange_code(code, store=False)
+        except Exception as exc:  # noqa: BLE001
+            log(f"whering: exchange falhou ({exc})")
+            return self._redirect(back + "&wh=erro&m=" + quote(
+                f"falha ao falar com o Google: {exc}"[:220]))
+        idt = tokens.get("id_token") or ""
+        if not idt:
+            return self._redirect(back + "&wh=erro&m=" + quote(
+                "o Google não devolveu id_token — tente de novo"))
+        try:
+            out = wh_mod.connect_google(idt)
+        except Exception as exc:  # noqa: BLE001
+            log(f"whering: login recusado ({exc})")
+            return self._redirect(back + "&wh=erro&m=" + quote(str(exc)[:220]))
+        log(f"whering: conta conectada ({out.get('email','')})")
+        return self._redirect(back + "&wh=ok")
 
     # ---------------------------------------------------------------- todo edit
     def todo_toggle(self, body: dict) -> None:
@@ -1097,6 +1154,48 @@ document.getElementById('f').addEventListener('submit', async (ev) => {{
             log("ERRO mediakit " + traceback.format_exc())
             return self._json({"ok": False, "error": str(exc)}, 500)
         return self._json({"ok": False, "error": "rota de mídia kit desconhecida"}, 404)
+
+    # ------------------------------------------------------------ guarda-roupa
+    def whering_img(self, rest: str, thumb: bool = False) -> None:
+        if not (self._session_email() or self._query_ok()):
+            return self._json({"ok": False, "error": "sem sessão"}, 401)
+        pid = rest.split("/")[0].split("?")[0]
+        out = wh_mod.thumb_bytes(pid) if thumb else wh_mod.image_bytes(pid)
+        if not out:
+            return self._send(404, b"sem imagem")
+        data, ctype = out
+        self._send(200, data, ctype, headers={"Cache-Control": "private, max-age=86400"})
+
+    def whering_post(self, path: str, body: dict) -> None:
+        try:
+            if path == "/api/whering/sync":
+                out = wh_mod.sync()
+                log(f"whering: sync ok ({out.get('total')} peças)")
+                return self._json({"ok": True, **out, **wh_mod.meta(),
+                                   "auth": wh_mod.login_state()})
+            if path == "/api/whering/delete":
+                pid = str(body.get("id") or "")
+                out = wh_mod.delete_piece(pid)
+                log(f"whering: peça {pid} apagada")
+                return self._json({"ok": True, **out, **wh_mod.meta(),
+                                   "auth": wh_mod.login_state()})
+            if path == "/api/whering/create":
+                fields = body.get("fields") or {}
+                if not isinstance(fields, dict) or not fields:
+                    return self._json({"ok": False, "error": "sem campos da peça"}, 400)
+                item = wh_mod.create_piece(fields)
+                log(f"whering: peça criada (resposta: {str(item)[:120]})")
+                return self._json({"ok": True, "whering": item})
+        except PermissionError as exc:
+            return self._json({"ok": False, "error": str(exc), "needs_login": True}, 401)
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 502)
+        except Exception as exc:  # noqa: BLE001
+            log("ERRO whering " + traceback.format_exc())
+            return self._json({"ok": False, "error": str(exc)}, 500)
+        return self._json({"ok": False, "error": "rota do guarda-roupa desconhecida"}, 404)
 
 
 def main() -> None:

@@ -217,7 +217,8 @@ def setup_token_ok(token: str | None) -> bool:
     return int(exp) > time.time()
 
 
-def authorize_url(state: str) -> str:
+def authorize_url(state: str, scope: str | None = None, prompt: str = "consent",
+                  login_hint: str | None = None) -> str:
     client = google_client()
     if not client:
         raise RuntimeError("cliente OAuth do Google não configurado")
@@ -225,13 +226,15 @@ def authorize_url(state: str) -> str:
         "client_id": client[0],
         "redirect_uri": redirect_uri(),
         "response_type": "code",
-        "scope": SCOPES,
+        "scope": scope or SCOPES,
         "access_type": "offline",
-        "prompt": "consent",
+        "prompt": prompt,
         "include_granted_scopes": "true",
         "state": state,
-        "login_hint": (load_config().get("allowed_emails") or [""])[0],
+        "login_hint": login_hint or (load_config().get("allowed_emails") or [""])[0],
     }
+    if scope and "calendar" not in scope and "drive" not in scope:
+        params.pop("include_granted_scopes", None)
     return AUTH_URL + "?" + urllib.parse.urlencode(params)
 
 
@@ -243,7 +246,7 @@ def _post_token(data: dict) -> dict:
         return json.loads(resp.read().decode("utf-8", "replace"))
 
 
-def exchange_code(code: str) -> dict:
+def exchange_code(code: str, store: bool = True) -> dict:
     client = google_client()
     if not client:
         raise RuntimeError("cliente OAuth do Google não configurado")
@@ -257,6 +260,10 @@ def exchange_code(code: str) -> dict:
     tokens["_client_id"] = client[0]
     tokens["_client_secret"] = client[1]
     tokens["_saved_at"] = int(time.time())
+    if not store:
+        # login de terceiro (Whering): não encosta no token da agenda nem no espelho
+        # do Hermes — senão um consent sem escopo de calendário apaga a agenda toda.
+        return tokens
     if "refresh_token" not in tokens:
         tokens["refresh_token"] = (load_tokens() or {}).get("refresh_token", "")
     save_tokens(tokens)
