@@ -37,7 +37,9 @@ O snapshot é recompilado:
   `allowed_emails` do `qg.config.json` — hoje só `analpbastos@gmail.com`.
 - O mesmo consentimento pede `calendar.readonly`, então o token que o QG guarda
   em `/opt/data/secrets/qg-google-token.json` alimenta a aba Agenda **e** o
-  relatório diário do Hermes (o QG espelha o token em `/opt/data/google_token.json`).
+  relatório diário do Hermes (o QG espelha o token em `/opt/data/google_token.json`;
+  o espelho carrega só o escopo de calendário — os outros escopos do token antigo
+  estão mortos desde out/2026 e precisam de um consentimento novo pelo Hermes).
 - Sessão: cookie `qg_sid` assinado com HMAC-SHA256 (segredo em
   `/opt/data/secrets/qg-session-secret`), HttpOnly, Secure, SameSite=Lax, 30 dias.
 - Plano B: chave de acesso em `/opt/data/secrets/qg-access-token`

@@ -107,7 +107,9 @@
       STATE = data;
       render();
     } catch (e) {
-      $('#main').innerHTML = '<div class="banner">Não consegui carregar agora. Tenta ↻ em cima.</div>';
+      console.error(e);
+      $('#main').innerHTML = '<div class="banner">Não consegui carregar agora. Tenta ↻ em cima.</div>' +
+        '<div class="card"><div class="tiny dim">' + esc(String(e && e.message || e)) + '</div></div>';
     }
   }
 
@@ -117,7 +119,8 @@
     $('#dateSub').textContent = STATE.date_short + ' · ' + STATE.clock;
     const main = $('#main');
     main.innerHTML = '';
-    const warn = (STATE.errors || []).filter((e) => e.section !== 'rotas');
+    const warn = (STATE.errors || []).filter((e) => e.section !== 'rotas'
+      && !(agendaNeedsLogin() && e.section === 'agenda'));
     if (warn.length) {
       const b = el('div', 'banner', '⚠️ Falhou: ' + warn.map((e) => esc(e.section)).join(', '));
       main.appendChild(b);
@@ -133,6 +136,7 @@
 
   // --------------------------------------------------------------------- Hoje
   function renderHome(main) {
+    const agendaOff = agendaNeedsLogin();
     const w = STATE.weather || {};
     const ag = STATE.agenda || {};
     const cy = STATE.cycle || {};
@@ -204,6 +208,8 @@
         ${r && r.steps.length ? `<div class="route"><div class="steps">🚏 ${r.steps.map(esc).join(' · ')}</div></div>` : ''}
         ${r ? `<div class="route">Comece a se arrumar às <b>${hm(r.ready_at)}</b> · chegar ${hm(r.arrive_by)}</div>` : ''}`;
       main.appendChild(c);
+    } else if (agendaOff) {
+      main.appendChild(connectCalendarCard());
     } else {
       const c = el('div', 'card tight');
       c.style.marginTop = '12px';
@@ -215,16 +221,18 @@
     const grid = el('div', 'grid two');
     grid.style.marginTop = '12px';
 
-    const todayCard = el('div', 'card');
-    const events = (ag.today && ag.today.events) || [];
-    todayCard.innerHTML = `<h2>Hoje · ${events.length} ${events.length === 1 ? 'compromisso' : 'compromissos'}</h2>`;
-    if (!events.length) todayCard.appendChild(el('div', 'empty', 'Dia livre.'));
-    else {
-      const list = el('div', 'list');
-      for (const ev of events) list.appendChild(eventItem(ev, false));
-      todayCard.appendChild(list);
+    if (!agendaOff) {
+      const todayCard = el('div', 'card');
+      const events = (ag.today && ag.today.events) || [];
+      todayCard.innerHTML = `<h2>Hoje · ${events.length} ${events.length === 1 ? 'compromisso' : 'compromissos'}</h2>`;
+      if (!events.length) todayCard.appendChild(el('div', 'empty', 'Dia livre.'));
+      else {
+        const list = el('div', 'list');
+        for (const ev of events) list.appendChild(eventItem(ev, false));
+        todayCard.appendChild(list);
+      }
+      grid.appendChild(todayCard);
     }
-    grid.appendChild(todayCard);
 
     const cyCard = el('div', 'card');
     cyCard.innerHTML = `<h2>Ciclo</h2>`;
@@ -277,6 +285,21 @@
     main.appendChild(grid2);
   }
 
+  function agendaNeedsLogin() {
+    const ag = STATE.agenda || {};
+    return !ag.ok && !!ag.needs_login;
+  }
+
+  function connectCalendarCard() {
+    const c = el('div', 'card tight');
+    c.style.marginTop = '12px';
+    c.innerHTML = `<div class="row spread wrap">
+      <div class="small muted">📅 A agenda precisa do Google conectado.</div>
+      <a class="chip amber" href="${BASE}/auth/google">entrar com Google →</a>
+    </div>`;
+    return c;
+  }
+
   function eventItem(ev, withRoute) {
     const wrap = el('div', 'item' + (ev.past ? ' past' : ''));
     const when = ev.all_day ? 'dia todo' : (ev.hm || '') + (ev.hm_end ? '–' + ev.hm_end : '');
@@ -297,7 +320,9 @@
     const ag = STATE.agenda || {};
     const days = ag.days || [];
     if (!ag.ok || !days.length) {
-      main.appendChild(el('div', 'card', '<div class="empty">agenda indisponível — Google Calendar não conectado</div>'));
+      main.appendChild(ag.needs_login
+        ? connectCalendarCard()
+        : el('div', 'card', '<div class="empty">agenda indisponível agora</div>'));
       return;
     }
     const legend = el('div', 'row wrap');

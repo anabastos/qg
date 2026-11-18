@@ -630,7 +630,11 @@ def build(hours_email: float = EMAIL_HOURS) -> dict:
         snap["agenda"] = build_agenda(sources, cfg, key)
     except Exception as exc:  # noqa: BLE001
         fail("agenda", exc)
-        snap["agenda"] = {"ok": False, "days": [], "today": {"events": [], "count": 0}, "next": None}
+        # Sem token do Google a agenda só existe depois do login: a UI mostra um
+        # convite para entrar em vez de um erro feio.
+        needs_login = not auth.access_token()
+        snap["agenda"] = {"ok": False, "needs_login": needs_login, "days": [],
+                          "today": {"events": [], "count": 0}, "next": None}
 
     try:
         snap["cycle"] = build_cycle()

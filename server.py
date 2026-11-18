@@ -222,7 +222,18 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 url = auth.authorize_url(auth.state_token())
             except Exception as exc:  # noqa: BLE001
-                return self._send(400, f"Google login indisponível: {esc(str(exc))}".encode())
+                page = f"""<!doctype html><meta charset="utf-8"><title>QG</title>
+<link rel="stylesheet" href="{BASE}/static/style.css">
+<div class="shell" style="max-width:520px;padding-top:60px">
+  <div class="card">
+    <h2>Google ainda não configurado</h2>
+    <p class="small muted">Falta criar o cliente OAuth "Web application" no Google Cloud
+    e colocar o Client ID/Secret no servidor. Enquanto isso, entre com a chave de acesso.</p>
+    <p><a href="{BASE}/login">← voltar para o login</a></p>
+    <p class="tiny dim">{esc(str(exc))}</p>
+  </div>
+</div>"""
+                return self._send(400, page.encode(), "text/html; charset=utf-8")
             return self._redirect(url)
 
         if path == "/auth/callback":
