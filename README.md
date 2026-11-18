@@ -47,8 +47,9 @@ brainstorm com referências (Tidal, Spotify, YouTube, SoundCloud).
 ![Aba Eventos](docs/screenshots/eventos.webp)
 
 ### Mídia — o mídia kit do site
-Logos, fotos, vídeos de festa e presskit numa pasta do NAS. Dedupe por sha256,
-miniaturas webp, publicar/tirar do site com um clique (o site lê o manifesto público).
+Logos, fotos, vídeos de festa e presskit numa pasta do NAS. Cada arquivo tem um
+**check "aparece no site"** (marcado por padrão) — desmarcar tira do site sem apagar
+nada, e tem "marcar/desmarcar todas" por categoria.
 
 ![Aba Mídia](docs/screenshots/midia.webp)
 
@@ -171,8 +172,10 @@ thumbs/        webp 1400px (PIL) e poster de vídeo (ffmpeg)
 
 - **Upload** pela aba (base64, 90 MB) ou jogando arquivo direto na pasta + "escanear
   pasta do NAS". Dedupe por **sha256**: o mesmo arquivo não entra duas vezes.
-- **Publicado no site** é um flag por item (`site`): o manifesto público
-  `/qg/mediakit/manifest.json` só lista o que está marcado. O app sempre vê tudo.
+- **Publicado no site** é um flag por item (`site`, **padrão ligado**), editável
+  pelo **check no card** ou em lote (`POST /api/mediakit/site` com `category` ou
+  `value`). O manifesto público `/qg/mediakit/manifest.json` só lista o que está
+  marcado; o app sempre vê tudo.
 - Rotas públicas (sem sessão): `GET /mediakit/manifest.json`, `/mediakit/file/<id>`,
   `/mediakit/thumb/<id>` — é daqui que o anabastos.me/dj lê a seção Mídia.
 - Miniaturas: PIL (instalado no venv de health) para imagem, ffmpeg/ffprobe para
@@ -216,7 +219,8 @@ Logar sem Google (local): `curl -X POST localhost:8792/qg/auth/token -d '{"key":
   NAS, parâmetros do post e publicação em `anabastos.me/dj` por PR, com caderno
   de brainstorm e referências musicais (Tidal, Spotify, YouTube, SoundCloud).
 - **Mídia** — mídia kit do site: logos, fotos, vídeos e presskit no NAS, dedupe
-  por sha256, miniaturas e publicar/tirar do site com um clique.
+  por sha256, miniaturas e um check por arquivo ("aparece no site", marcado por
+  padrão) pra publicar/tirar sem apagar.
 - **Tabs** — tabs de violão, sheets de teclado e cifras de ukulele: link ou PDF
   (no NAS), com filtro por tags.
 - **Roteiros** — content writer: projeto + conversa, e o roteiro em markdown vai

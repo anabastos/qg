@@ -706,6 +706,13 @@ class Handler(BaseHTTPRequestHandler):
                 log("mediakit: scan +%d, %d duplicado(s)" % (len(out["added"]),
                                                              len(out["duplicates"])))
                 return self._json({"ok": True, **out, **mk_mod.list_public()})
+            if path == "/api/mediakit/site":
+                ids = body.get("ids") or []
+                if isinstance(ids, str):
+                    ids = [ids]
+                out = mk_mod.set_site(bool(body.get("value", True)), ids=ids,
+                                      category=str(body.get("category") or ""))
+                return self._json({"ok": True, **out, **mk_mod.list_public()})
             if path == "/api/mediakit/rethumbs":
                 out = mk_mod.rethumbs()
                 return self._json({"ok": True, **out, **mk_mod.list_public()})

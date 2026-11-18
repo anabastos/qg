@@ -453,6 +453,29 @@ def update(item_id: str, patch: dict) -> dict:
     return item
 
 
+def set_site(value: bool, ids=None, category: str = "", only_off: bool = False) -> dict:
+    """Liga/desliga o "aparece no site" em lote (items, categoria ou tudo)."""
+    with _lock:
+        lib = load()
+        alvo = set(ids or [])
+        changed = 0
+        for item in lib["items"]:
+            if alvo and item["id"] not in alvo:
+                continue
+            if category and item.get("category") != category:
+                continue
+            if only_off and item.get("site", True):
+                continue
+            if bool(item.get("site", True)) != bool(value):
+                item["site"] = bool(value)
+                changed += 1
+            elif item.get("site") is None:
+                item["site"] = bool(value)
+        if changed:
+            save(lib)
+    return {"changed": changed, "site": bool(value)}
+
+
 def delete(item_id: str) -> dict:
     with _lock:
         lib = load()

@@ -1964,6 +1964,14 @@
       mkRender();
     });
     acts.appendChild(reBtn);
+    const allOn = el('button', 'btn-sm', 'marcar tudo no site');
+    allOn.addEventListener('click', async () => {
+      try { mkTake(await mkPost('/site', { value: true }));
+            MK.status = '✓ tudo marcado pra aparecer no site'; }
+      catch (e) { MK.status = '⚠️ ' + e.message; }
+      mkRender();
+    });
+    acts.appendChild(allOn);
     acts.appendChild(el('span', 'tiny dim',
       'também dá pra jogar arquivo direto na pasta do NAS e clicar em escanear'));
     head.appendChild(acts);
@@ -1984,6 +1992,28 @@
     row.appendChild(el('h3', '', esc(cat.label) + ' <span class="tiny dim">' + cat.count + '</span>'));
     card.appendChild(row);
     card.appendChild(el('div', 'tiny dim', esc(cat.hint || '')));
+
+    if (cat.items && cat.items.length) {
+      const bulk = el('div', 'row wrap ev-actions');
+      const marc = el('button', 'btn-sm', 'marcar todas');
+      marc.addEventListener('click', async () => {
+        try { mkTake(await mkPost('/site', { category: cat.key, value: true }));
+              MK.status = '✓ tudo de ' + cat.label + ' no site'; }
+        catch (e) { MK.status = '⚠️ ' + e.message; }
+        mkRender();
+      });
+      const desm = el('button', 'btn-sm', 'desmarcar todas');
+      desm.addEventListener('click', async () => {
+        try { mkTake(await mkPost('/site', { category: cat.key, value: false }));
+              MK.status = '✓ nada de ' + cat.label + ' no site'; }
+        catch (e) { MK.status = '⚠️ ' + e.message; }
+        mkRender();
+      });
+      bulk.appendChild(marc);
+      bulk.appendChild(desm);
+      bulk.appendChild(el('span', 'tiny dim', 'marcado = aparece no site'));
+      card.appendChild(bulk);
+    }
 
     const up = document.createElement('input');
     up.type = 'file'; up.multiple = true; up.className = 'ev-file';
@@ -2047,6 +2077,26 @@
     } else {
       media.appendChild(el('span', 'mk-doc', '📄'));
     }
+    // checkbox "aparece no site" direto no card (não abre o detalhe)
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.className = 'mk-chk';
+    chk.checked = item.site !== false;
+    chk.title = chk.checked ? 'aparece no site (clica pra tirar)' : 'fora do site (clica pra publicar)';
+    chk.addEventListener('click', (ev) => ev.stopPropagation());
+    chk.addEventListener('change', async (ev) => {
+      ev.stopPropagation();
+      try {
+        const out = await mkPost('/update', { id: item.id, site: chk.checked });
+        item.site = chk.checked;
+        MK.status = '✓ ' + (item.title || item.id) + (chk.checked ? ' no site' : ' fora do site');
+      } catch (e) {
+        chk.checked = !chk.checked;
+        MK.status = '⚠️ ' + e.message;
+      }
+      mkRender();
+    });
+    media.appendChild(chk);
     card.appendChild(media);
     const info = el('div', 'mk-info');
     info.appendChild(el('b', '', esc(item.title || item.id)));
