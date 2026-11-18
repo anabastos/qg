@@ -1849,6 +1849,329 @@
   }
 
   // --------------------------------------------------------------------- boot
+  // ---------------------------------------------------------------- mídia kit
+  // Fonte única das mídias do site anabastos.me/dj: /opt/data/mediakit (NAS).
+  const MK = { cats: [], dir: '', updated: '', loaded: false, loading: false,
+    status: '', busy: '', open: null };
+
+  async function mkLoad() {
+    const res = await fetch(API + '/mediakit', { headers: { Accept: 'application/json' } });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    MK.cats = data.categories || [];
+    MK.dir = data.dir || '';
+    MK.updated = data.updated || '';
+  }
+
+  async function mkPost(path, body) {
+    const res = await fetch(API + '/mediakit' + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    if (data.categories) { MK.cats = data.categories; MK.dir = data.dir || MK.dir; }
+    return data;
+  }
+
+  function mkRender() {
+    if (TAB !== 'midia') return;
+    const main = $('#main');
+    main.innerHTML = '';
+    renderMidiaKit(main);
+  }
+
+  const mkSize = (n) => {
+    const b = Number(n) || 0;
+    if (b > 1024 * 1024 * 1024) return (b / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
+    if (b > 1024 * 1024) return (b / (1024 * 1024)).toFixed(1) + ' MB';
+    if (b > 1024) return Math.round(b / 1024) + ' KB';
+    return b + ' B';
+  };
+
+  const mkUrl = (item) => BASE + '/mediakit/file/' + encodeURIComponent(item.id);
+  const mkThumbUrl = (item) => BASE + '/mediakit/thumb/' + encodeURIComponent(item.id);
+  const mkSiteUrl = 'https://anabastos.me/dj/#midia';
+
+  function renderMidiaKit(main) {
+    if (!MK.loaded && !MK.loading) {
+      MK.loading = true;
+      mkLoad().then(() => { MK.loaded = true; MK.loading = false; mkRender(); })
+        .catch((e) => {
+          MK.loading = false;
+          main.innerHTML = '';
+          main.appendChild(el('div', 'banner', '⚠️ ' + esc(e.message || String(e))));
+        });
+    }
+    if (!MK.loaded) {
+      main.appendChild(el('div', 'card',
+        '<div class="skel" style="width:38%"></div><div class="skel" style="width:66%"></div>' +
+        '<div class="skel" style="width:28%"></div>'));
+      return;
+    }
+
+    const total = MK.cats.reduce((s, c) => s + c.count, 0);
+    const bytes = MK.cats.reduce((s, c) => s + (c.bytes || 0), 0);
+
+    const head = el('div', 'card tight');
+    const row = el('div', 'row spread wrap');
+    row.appendChild(el('h3', '', '🎧 Mídia kit da Rambda'));
+    const link = el('a', 'btn-sm', 'ver no site ↗');
+    link.href = mkSiteUrl; link.target = '_blank'; link.rel = 'noopener';
+    row.appendChild(link);
+    head.appendChild(row);
+    head.appendChild(el('div', 'small muted',
+      '<b>' + total + '</b> arquivo(s) · ' + mkSize(bytes) +
+      ' · no NAS em <code>' + esc(MK.dir || '/opt/data/mediakit') + '</code>'));
+    head.appendChild(el('div', 'tiny dim',
+      'O que está aqui é o que o site mostra na aba Mídia (logos, fotos, vídeos de festas). ' +
+      'Duplicado é recusado pelo hash do arquivo.'));
+
+    const acts = el('div', 'row wrap ev-actions');
+    const scanBtn = el('button', 'btn-sm', MK.busy === 'scan' ? 'varrendo…' : '↻ escanear pasta do NAS');
+    scanBtn.disabled = !!MK.busy;
+    scanBtn.addEventListener('click', async () => {
+      if (MK.busy) return;
+      MK.busy = 'scan';
+      try {
+        const out = await mkPost('/scan', {});
+        const nd = (out.duplicates || []).length;
+        MK.status = '✓ varredura: ' + (out.added || []).length + ' novo(s)' +
+          (nd ? ' · ' + nd + ' duplicado(s) ignorado(s)' : '');
+      } catch (e) { MK.status = '⚠️ ' + e.message; }
+      MK.busy = '';
+      mkRender();
+    });
+    acts.appendChild(scanBtn);
+
+    const reBtn = el('button', 'btn-sm', MK.busy === 'rethumbs' ? 'gerando…' : 'miniaturas ⟳');
+    reBtn.disabled = !!MK.busy;
+    reBtn.addEventListener('click', async () => {
+      if (MK.busy) return;
+      MK.busy = 'rethumbs';
+      try {
+        const out = await mkPost('/rethumbs', {});
+        MK.status = '✓ miniaturas regeradas (' + (out.regenerated || 0) + ')';
+      } catch (e) { MK.status = '⚠️ ' + e.message; }
+      MK.busy = '';
+      mkRender();
+    });
+    acts.appendChild(reBtn);
+    acts.appendChild(el('span', 'tiny dim',
+      'também dá pra jogar arquivo direto na pasta do NAS e clicar em escanear'));
+    head.appendChild(acts);
+
+    if (MK.status) head.appendChild(el('div', 'banner ok', esc(MK.status)));
+    main.appendChild(head);
+
+    if (MK.open) main.appendChild(mkDetail(MK.open));
+    MK.cats.forEach((cat) => main.appendChild(mkCatCard(cat)));
+
+    main.appendChild(el('div', 'tiny dim',
+      'Site: ' + mkSiteUrl.replace('https://', '') + ' · manifesto: /qg/mediakit/manifest.json'));
+  }
+
+  function mkCatCard(cat) {
+    const card = el('div', 'card');
+    const row = el('div', 'row spread wrap');
+    row.appendChild(el('h3', '', esc(cat.label) + ' <span class="tiny dim">' + cat.count + '</span>'));
+    card.appendChild(row);
+    card.appendChild(el('div', 'tiny dim', esc(cat.hint || '')));
+
+    const up = document.createElement('input');
+    up.type = 'file'; up.multiple = true; up.className = 'ev-file';
+    up.accept = cat.key === 'videos' ? 'video/*' : cat.key === 'fotos' ? 'image/*'
+      : cat.key === 'logo' ? 'image/*,.svg' : '.pdf,.docx,.txt,.md';
+    up.addEventListener('change', async () => {
+      const files = Array.prototype.slice.call(up.files || []);
+      if (!files.length) return;
+      MK.busy = 'upload';
+      let ok = 0, dup = 0, err = 0;
+      for (const f of files) {
+        MK.status = 'enviando ' + f.name + '…';
+        mkRender();
+        try {
+          const b64 = await new Promise((resolve, reject) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+            fr.onerror = reject;
+            fr.readAsDataURL(f);
+          });
+          const out = await mkPost('/upload', { category: cat.key, filename: f.name, data: b64 });
+          if (out.duplicate) dup += 1; else ok += 1;
+        } catch (e) { err += 1; MK.status = '⚠️ ' + f.name + ': ' + e.message; }
+      }
+      MK.busy = '';
+      MK.status = '✓ ' + ok + ' enviado(s)' + (dup ? ' · ' + dup + ' já existia(m)' : '') +
+        (err ? ' · ' + err + ' falhou/falharam' : '');
+      mkRender();
+    });
+    const upRow = el('div', 'row wrap ev-actions');
+    upRow.appendChild(up);
+    card.appendChild(upRow);
+
+    if (!cat.items.length) {
+      card.appendChild(el('div', 'empty', 'Nada em ' + esc(cat.label.toLowerCase()) + ' ainda.'));
+      return card;
+    }
+    const grid = el('div', 'mk-grid');
+    cat.items.forEach((item) => grid.appendChild(mkCard(item)));
+    card.appendChild(grid);
+    return card;
+  }
+
+  function mkCard(item) {
+    const card = el('div', 'mk-item' + (item.site === false ? ' off' : ''));
+    const media = el('div', 'mk-media');
+    const isVideo = (item.mime || '').startsWith('video/');
+    const isImage = (item.mime || '').startsWith('image/');
+    if (isImage) {
+      const img = document.createElement('img');
+      img.src = mkThumbUrl(item); img.alt = item.title || item.id; img.loading = 'lazy';
+      media.appendChild(img);
+    } else if (isVideo) {
+      if (item.thumb) {
+        const img = document.createElement('img');
+        img.src = mkThumbUrl(item); img.alt = item.title || item.id; img.loading = 'lazy';
+        media.appendChild(img);
+      }
+      media.appendChild(el('span', 'mk-play', '▶'));
+      if (item.duration_s) media.appendChild(el('span', 'mk-badge', Math.round(item.duration_s) + 's'));
+    } else {
+      media.appendChild(el('span', 'mk-doc', '📄'));
+    }
+    card.appendChild(media);
+    const info = el('div', 'mk-info');
+    info.appendChild(el('b', '', esc(item.title || item.id)));
+    const bits = [mkSize(item.bytes)];
+    if (item.width && item.height) bits.push(item.width + '×' + item.height);
+    if (!item.site) bits.push('fora do site');
+    info.appendChild(el('div', 'tiny dim', bits.join(' · ')));
+    card.appendChild(info);
+    card.addEventListener('click', () => {
+      MK.open = item;
+      MK.status = '';
+      mkRender();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    return card;
+  }
+
+  function mkDetail(item) {
+    const card = el('div', 'card mk-detail');
+    const head = el('div', 'row spread wrap');
+    head.appendChild(el('h3', '', '🖼️ ' + esc(item.title || item.id)));
+    const close = el('button', 'btn-sm', 'fechar ×');
+    close.addEventListener('click', () => { MK.open = null; MK.status = ''; mkRender(); });
+    head.appendChild(close);
+    card.appendChild(head);
+
+    const prev = el('div', 'mk-preview');
+    const isVideo = (item.mime || '').startsWith('video/');
+    if (isVideo) {
+      const v = document.createElement('video');
+      v.controls = true; v.preload = 'metadata'; v.src = mkUrl(item);
+      if (item.thumb) v.poster = mkThumbUrl(item);
+      prev.appendChild(v);
+    } else if ((item.mime || '').startsWith('image/')) {
+      const img = document.createElement('img');
+      img.src = mkThumbUrl(item); img.alt = item.title || item.id;
+      prev.appendChild(img);
+    } else {
+      prev.appendChild(el('div', 'small muted', 'documento · ' + esc(item.file || '')));
+    }
+    card.appendChild(prev);
+
+    const form = el('div', 'ev-form');
+    const t = evInput('text', item.title || '', 'nome que aparece no site');
+    const cap = evInput('text', item.caption || '', 'legenda (opcional)');
+    const credit = evInput('text', item.credit || '', 'crédito da foto/vídeo');
+    const tags = evInput('text', (item.tags || []).join(', '), 'tags separadas por vírgula');
+    form.appendChild(evField('Título', t, 'wide'));
+    form.appendChild(evField('Legenda', cap, 'wide'));
+    form.appendChild(evField('Crédito', credit, 'wide'));
+    form.appendChild(evField('Tags', tags, 'wide'));
+    card.appendChild(form);
+
+    const siteRow = el('div', 'row wrap ev-chips');
+    const chip = el('span', 'chip toggle' + (item.site !== false ? ' on' : ''),
+      item.site !== false ? '✓ aparece no site' : 'fora do site');
+    chip.addEventListener('click', async () => {
+      try {
+        const out = await mkPost('/update', { id: item.id, site: !(item.site !== false) });
+        MK.open = out.item;
+        MK.status = out.item.site ? '✓ publicado no site' : '✓ fora do site';
+      } catch (e) { MK.status = '⚠️ ' + e.message; }
+      mkRender();
+    });
+    siteRow.appendChild(chip);
+    siteRow.appendChild(evChip(item.category, 'cyan'));
+    card.appendChild(siteRow);
+
+    const acts = el('div', 'row wrap ev-actions');
+    const save = el('button', 'btn-sm', 'salvar textos');
+    save.addEventListener('click', async () => {
+      try {
+        const out = await mkPost('/update', { id: item.id, title: t.value, caption: cap.value,
+          credit: credit.value, tags: tags.value });
+        MK.open = out.item;
+        MK.status = '✓ salvo';
+      } catch (e) { MK.status = '⚠️ ' + e.message; }
+      mkRender();
+    });
+    acts.appendChild(save);
+
+    const orderBtns = [['up', '↑ subir'], ['down', '↓ descer']];
+    orderBtns.forEach(([mv, label]) => {
+      const b = el('button', 'btn-sm', label);
+      b.addEventListener('click', async () => {
+        try {
+          const out = await mkPost('/update', { id: item.id, move: mv });
+          MK.open = out.item;
+        } catch (e) { MK.status = '⚠️ ' + e.message; }
+        mkRender();
+      });
+      acts.appendChild(b);
+    });
+
+    const open = el('a', 'btn-sm', 'abrir original ↗');
+    open.href = mkUrl(item); open.target = '_blank'; open.rel = 'noopener';
+    acts.appendChild(open);
+
+    const copy = el('button', 'btn-sm', 'copiar link');
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(mkUrl(item));
+        MK.status = '✓ link copiado';
+      } catch (e) { MK.status = '⚠️ não deu pra copiar'; }
+      mkRender();
+    });
+    acts.appendChild(copy);
+    card.appendChild(acts);
+
+    const danger = el('div', 'row wrap ev-danger');
+    const del = el('button', 'btn-sm danger', 'remover do kit');
+    del.addEventListener('click', async () => {
+      if (MK.busy) return;
+      if (!confirm('Remover “' + (item.title || item.id) + '” do mídia kit? Vai pra lixeira do NAS.')) return;
+      MK.busy = 'delete';
+      try {
+        await mkPost('/delete', { id: item.id });
+        MK.open = null;
+        MK.status = '✓ removido (lixeira em .trash/)';
+      } catch (e) { MK.status = '⚠️ ' + e.message; }
+      MK.busy = '';
+      mkRender();
+    });
+    danger.appendChild(del);
+    card.appendChild(danger);
+    return card;
+  }
+
   $('#tabs').addEventListener('click', (ev) => {
     const b = ev.target.closest('.tab');
     if (!b) return;
