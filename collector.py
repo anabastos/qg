@@ -497,6 +497,11 @@ def build_astro() -> dict:
             body = body[idx:]
             break
 
+    # o cartão já tem título "Trânsitos de hoje": tira a linha repetida do report
+    linhas = body.split("\n", 1)
+    if len(linhas) == 2 and "Trânsitos de hoje" in linhas[0]:
+        body = linhas[1].lstrip("\n")
+
     # posições dos planetas agora + o que cada um significa no signo em que está
     planets = []
     try:
