@@ -114,13 +114,19 @@
   }
 
   // ------------------------------------------------------------------ render
+  let FORCE_RENDER = false;
+
   function render() {
     if (!STATE) return;
     $('#dateSub').textContent = STATE.date_short + ' · ' + STATE.clock;
-    if (TAB === 'eventos' && EV.mounted && EV.loaded) return;   // nao zera o que esta sendo digitado
-    if (TAB === 'tabs' && SH.mounted && SH.loaded) return;
-    if (TAB === 'roteiros' && WR.mounted && WR.loaded) return;
-    if (TAB === 'midia' && MK.mounted && MK.loaded) return;
+    // guard só vale pro refresh automático; clique em aba SEMPRE re-renderiza
+    if (!FORCE_RENDER) {
+      if (TAB === 'eventos' && EV.mounted && EV.loaded) return;
+      if (TAB === 'tabs' && SH.mounted && SH.loaded) return;
+      if (TAB === 'roteiros' && WR.mounted && WR.loaded) return;
+      if (TAB === 'midia' && MK.mounted && MK.loaded) return;
+    }
+    FORCE_RENDER = false;
     const main = $('#main');
     main.innerHTML = '';
     const warn = (STATE.errors || []).filter((e) => e.section !== 'rotas'
@@ -141,6 +147,58 @@
   }
 
   // --------------------------------------------------------------------- Hoje
+  function homeCycleCard(cy) {
+    const card = el('div', 'card hw-cycle');
+    card.innerHTML = '<h2>Ciclo</h2>';
+    if (!cy.ok) {
+      card.appendChild(el('div', 'empty', 'sem dados de ciclo'));
+      return card;
+    }
+    card.appendChild(el('div', 'row wrap', `
+      <div class="ring" style="width:88px;height:88px">${ringSvg(cy.day, cy.cycle_len, 88)}</div>
+      <div>
+        <div style="font-size:16px;font-weight:600">${cy.phase_emoji} ${esc(cy.phase_label)}</div>
+        <div class="small muted">dia ${cy.day} de ~${cy.cycle_len}</div>
+        <div class="small" style="margin-top:6px">${cy.days_to_period >= 0
+          ? `próxima <b style="color:var(--pink)">${esc(cy.next_period_label)}</b> · ${relDays(cy.days_to_period)}`
+          : `atrasada ${Math.abs(cy.days_to_period)} dia(s)`}</div>
+        ${cy.pms.active ? '<div class="chip orchid" style="margin-top:8px">🌙 TPM ativa</div>' : ''}
+        ${cy.fertile.active ? '<div class="chip neon" style="margin-top:8px">🌱 fértil</div>' : ''}
+      </div>`));
+    return card;
+  }
+
+  function homeNextCard(ag, agendaOff) {
+    const next = ag.next;
+    const card = el('div', 'card hw-next');
+    if (!next) {
+      if (agendaOff) {
+        card.appendChild(connectCalendarCard ? connectCalendarCard() : el('div', 'empty', 'agenda desconectada'));
+        return card;
+      }
+      card.className = 'card tight hw-next';
+      card.innerHTML = '<div class="small muted">Nada mais marcado hoje. 🎉</div>';
+      return card;
+    }
+    const r = next.route;
+    card.innerHTML = `<h2>Próximo</h2>
+      <div class="row spread wrap">
+        <div>
+          <div class="small dim">${esc(next.hm)}${next.hm_end ? '–' + esc(next.hm_end) : ' · dia todo'}</div>
+          <div style="font-size:19px;font-weight:600;margin:3px 0">${esc(next.title)}</div>
+          <div class="small muted">${next.online ? '💻 online' : esc(next.location || 'sem local')}</div>
+        </div>
+        ${r ? `<div style="text-align:right">
+          <div class="tiny dim">sair às</div>
+          <div style="font-size:26px;font-weight:600;color:var(--neon)">${hm(r.leave_at)}</div>
+          <div class="tiny dim">${esc(r.icon)} ${esc(r.label)} ~${r.minutes}min${r.has_traffic ? ' · trânsito' : ''}</div>
+        </div>` : ''}
+      </div>
+      ${r && r.steps.length ? `<div class="route"><div class="steps">🚏 ${r.steps.map(esc).join(' · ')}</div></div>` : ''}
+      ${r ? `<div class="route">Comece a se arrumar às <b>${hm(r.ready_at)}</b> · chegar ${hm(r.arrive_by)}</div>` : ''}`;
+    return card;
+  }
+
   function renderHome(main) {
     const agendaOff = agendaNeedsLogin();
     const w = STATE.weather || {};
@@ -192,40 +250,16 @@
     }
     main.appendChild(hero);
 
-    // próximo compromisso
-    const next = ag.next;
-    if (next) {
-      const c = el('div', 'card');
-      c.style.marginTop = '12px';
-      const r = next.route;
-      c.innerHTML = `<h2>Próximo</h2>
-        <div class="row spread wrap">
-          <div>
-            <div class="small dim">${esc(next.hm)}${next.hm_end ? '–' + esc(next.hm_end) : ' · dia todo'}</div>
-            <div style="font-size:19px;font-weight:600;margin:3px 0">${esc(next.title)}</div>
-            <div class="small muted">${next.online ? '💻 online' : esc(next.location || 'sem local')}</div>
-          </div>
-          ${r ? `<div style="text-align:right">
-            <div class="tiny dim">sair às</div>
-            <div style="font-size:26px;font-weight:600;color:var(--neon)">${hm(r.leave_at)}</div>
-            <div class="tiny dim">${esc(r.icon)} ${esc(r.label)} ~${r.minutes}min${r.has_traffic ? ' · trânsito' : ''}</div>
-          </div>` : ''}
-        </div>
-        ${r && r.steps.length ? `<div class="route"><div class="steps">🚏 ${r.steps.map(esc).join(' · ')}</div></div>` : ''}
-        ${r ? `<div class="route">Comece a se arrumar às <b>${hm(r.ready_at)}</b> · chegar ${hm(r.arrive_by)}</div>` : ''}`;
-      main.appendChild(c);
-    } else if (agendaOff) {
-      main.appendChild(connectCalendarCard());
-    } else {
-      const c = el('div', 'card tight');
-      c.style.marginTop = '12px';
-      c.innerHTML = '<div class="small muted">Nada mais marcado hoje. 🎉</div>';
-      main.appendChild(c);
-    }
+    // linha 1: ciclo à esquerda, próximo compromisso à direita
+    const top = el('div', 'grid two home-top');
+    top.style.marginTop = '12px';
+    top.appendChild(homeCycleCard(cy));
+    top.appendChild(homeNextCard(ag, agendaOff));
+    main.appendChild(top);
 
-    // grid: agenda de hoje + ciclo
-    const grid = el('div', 'grid two');
-    grid.style.marginTop = '12px';
+    // linha 2: compromissos do dia à esquerda, tarefas à direita
+    const mid = el('div', 'grid two home-mid');
+    mid.style.marginTop = '12px';
 
     if (!agendaOff) {
       const todayCard = el('div', 'card');
@@ -237,32 +271,8 @@
         for (const ev of events) list.appendChild(eventItem(ev, false));
         todayCard.appendChild(list);
       }
-      grid.appendChild(todayCard);
+      mid.appendChild(todayCard);
     }
-
-    const cyCard = el('div', 'card');
-    cyCard.innerHTML = `<h2>Ciclo</h2>`;
-    if (cy.ok) {
-      cyCard.appendChild(el('div', 'row wrap', `
-        <div class="ring" style="width:96px;height:96px">${ringSvg(cy.day, cy.cycle_len, 96)}</div>
-        <div>
-          <div style="font-size:17px;font-weight:600">${cy.phase_emoji} ${esc(cy.phase_label)}</div>
-          <div class="small muted">dia ${cy.day} de ~${cy.cycle_len}</div>
-          <div class="small" style="margin-top:6px">${cy.days_to_period >= 0
-            ? `próxima menstruação <b style="color:var(--pink)">${esc(cy.next_period_label)}</b> · ${relDays(cy.days_to_period)}`
-            : `menstruação atrasada ${Math.abs(cy.days_to_period)} dia(s)`}</div>
-          ${cy.pms.active ? '<div class="chip orchid" style="margin-top:8px">🌙 janela de TPM ativa</div>' : ''}
-          ${cy.fertile.active ? '<div class="chip neon" style="margin-top:8px">🌱 janela fértil</div>' : ''}
-        </div>`));
-    } else {
-      cyCard.appendChild(el('div', 'empty', 'sem dados de ciclo'));
-    }
-    grid.appendChild(cyCard);
-    main.appendChild(grid);
-
-    // grid: tarefas + caixa
-    const grid2 = el('div', 'grid two');
-    grid2.style.marginTop = '12px';
 
     const tcard = el('div', 'card');
     const open = (todo.items || []).filter((t) => !t.done).slice(0, 5);
@@ -273,10 +283,13 @@
       for (const t of open) l.appendChild(todoRow(t, true));
       tcard.appendChild(l);
     }
-    grid2.appendChild(tcard);
+    mid.appendChild(tcard);
+    main.appendChild(mid);
 
+    // linha 3: caixa
     const box = el('div', 'card');
-    box.innerHTML = `<h2>Caixa</h2>
+    box.style.marginTop = '12px';
+    box.innerHTML = `<h2>Inbox</h2>
       <div class="row spread" style="margin-bottom:10px">
         <span class="small muted">e-mails (${mail.hours || 24}h)</span>
         <span><b>${mail.total || 0}</b>${mail.unread != null ? ` <span class="dim small">· ${mail.unread} não lidos</span>` : ''}</span>
@@ -287,8 +300,7 @@
       </div>
       ${(wa.pending || []).length ? `<div class="banner info" style="margin:12px 0 0">
         ⏳ ${wa.pending.length} conversa(s) esperando resposta: ${wa.pending.slice(0, 3).map((p) => esc(p.name)).join(', ')}</div>` : ''}`;
-    grid2.appendChild(box);
-    main.appendChild(grid2);
+    main.appendChild(box);
   }
 
   function agendaNeedsLogin() {
@@ -592,22 +604,10 @@
       main.appendChild(hist);
     }
 
-    // padrões
-    if ((cy.patterns || []).length) {
-      const pat = el('div', 'card');
-      pat.style.marginTop = '12px';
-      pat.innerHTML = '<h2>O que você costuma sentir</h2>';
-      const l = el('div', 'list');
-      for (const p of cy.patterns) l.appendChild(el('div', 'small muted', '• ' + esc(p)));
-      pat.appendChild(l);
-      main.appendChild(pat);
-    }
-
-    // relatório completo
-    const rep = el('div', 'card');
-    rep.style.marginTop = '12px';
-    rep.innerHTML = '<h2>Leitura do ciclo</h2><div class="md">' + mdToHtml(cy.report_text || '') + '</div>';
-    main.appendChild(rep);
+    // hormônios da fase (gráfico + texto), corrimento e sintomas da fase atual
+    main.appendChild(cycleHormoneCard(cy));
+    main.appendChild(cycleMucusCard(cy));
+    main.appendChild(cycleSymptomsCard(cy));
   }
 
   // ------------------------------------------------------------------ Tarefas
@@ -2108,6 +2108,177 @@
     return card;
   }
 
+  // --------------------------------------------- ciclo: gráfico e corrimento
+  const HORMONE_COLORS = {
+    'Progesterona': '#ff3d8b', 'Estrogênio': '#6dff3a',
+    'Testosterona': '#5fe3ff', 'LH · FSH': '#d98bff',
+  };
+
+  function hormoneCurve(kind, day, n, ov) {
+    const ovd = ov || Math.round(n * 0.45);
+    if (kind === 'Progesterona') {
+      if (day <= ovd) return 0.06 + 0.04 * (day / ovd);
+      const t = (day - ovd) / Math.max(1, n - ovd);
+      return 0.1 + 0.9 * Math.sin(Math.PI * Math.min(1, t));
+    }
+    if (kind === 'Estrogênio') {
+      if (day <= ovd) return 0.12 + 0.78 * Math.pow(day / ovd, 1.7);
+      const t = (day - ovd) / Math.max(1, n - ovd);
+      const bump = 0.42 + 0.18 * Math.sin(Math.PI * Math.min(1, t * 1.3));
+      return Math.max(0.06, bump - 0.34 * Math.pow(t, 2.2));
+    }
+    if (kind === 'Testosterona') {
+      const spike = Math.exp(-Math.pow(day - ovd, 2) / 9);
+      return 0.2 + 0.5 * spike;
+    }
+    // LH · FSH
+    return 0.1 + 0.85 * Math.exp(-Math.pow(day - ovd, 2) / 1.1) + 0.05 * (day > n - 2 ? 1 : 0);
+  }
+
+  function hormoneChart(cy) {
+    const n = Math.max(21, cy.cycle_len || 28);
+    const ov = cy.ovulation_day || Math.round(n * 0.45);
+    const W = 340, H = 132, padL = 8, padR = 8, padT = 10, padB = 18;
+    const iw = W - padL - padR, ih = H - padT - padB;
+    const x = (d) => padL + (d - 1) / Math.max(1, n - 1) * iw;
+    const y = (v) => padT + (1 - Math.max(0, Math.min(1, v))) * ih;
+    const names = ['Progesterona', 'Estrogênio', 'Testosterona', 'LH · FSH'];
+
+    let paths = '';
+    for (const name of names) {
+      let d = '';
+      for (let day = 1; day <= n; day += 0.5) {
+        d += (d ? 'L' : 'M') + x(day).toFixed(1) + ' ' + y(hormoneCurve(name, day, n, ov)).toFixed(1) + ' ';
+      }
+      const col = HORMONE_COLORS[name];
+      paths += `<path d="${d}" fill="none" stroke="${col}" stroke-width="2.1" stroke-linecap="round" opacity=".95"/>`;
+    }
+    const dots = names.map((name) => {
+      const cx = x(cy.day || 1), cyy = y(hormoneCurve(name, cy.day || 1, n, ov));
+      return `<circle cx="${cx.toFixed(1)}" cy="${cyy.toFixed(1)}" r="3.4" fill="${HORMONE_COLORS[name]}"
+        stroke="#0c0e11" stroke-width="1.4"/>`;
+    }).join('');
+
+    const todayX = x(cy.day || 1);
+    return `<svg viewBox="0 0 ${W} ${H}" class="cy-chart" role="img"
+        aria-label="curvas hormonais do ciclo com a posição de hoje">
+      <line x1="${x(ov).toFixed(1)}" y1="${padT}" x2="${x(ov).toFixed(1)}" y2="${padT + ih}"
+        stroke="#3a434f" stroke-dasharray="3 4" stroke-width="1"/>
+      <text x="${x(ov).toFixed(1)}" y="${H - 5}" font-size="8.5" fill="#6a7573" text-anchor="middle">ovulação</text>
+      <line x1="${todayX.toFixed(1)}" y1="${padT - 4}" x2="${todayX.toFixed(1)}" y2="${padT + ih}"
+        stroke="#ecf3f0" stroke-opacity=".35" stroke-dasharray="2 3" stroke-width="1"/>
+      ${paths}
+      ${dots}
+      <text x="${padL}" y="${H - 5}" font-size="8.5" fill="#6a7573">1</text>
+      <text x="${W - padR}" y="${H - 5}" font-size="8.5" fill="#6a7573" text-anchor="end">${n}</text>
+    </svg>`;
+  }
+
+  const MUCUS_SVG = {
+    seco: `<g><circle cx="28" cy="28" r="17" fill="none" stroke="#3a434f" stroke-width="1.6"
+        stroke-dasharray="3 4"/><circle cx="22" cy="24" r="1.6" fill="#6a7573"/>
+        <circle cx="32" cy="31" r="1.3" fill="#6a7573"/></g>`,
+    grudento: `<g><path d="M28 12 C36 22 34 30 28 34 C22 30 20 22 28 12 Z" fill="#d8c08a" opacity=".75"/>
+        <path d="M28 34 C30 38 30 41 28 44" stroke="#d8c08a" stroke-width="3" fill="none" opacity=".6"/></g>`,
+    cremoso: `<g><ellipse cx="28" cy="30" rx="16" ry="11" fill="#f3d9b1" opacity=".7"/>
+        <path d="M16 30 Q22 23 28 29 Q34 35 40 28" stroke="#fff" stroke-width="1.6" fill="none" opacity=".5"/></g>`,
+    elastico: `<g><path d="M20 12 C30 18 22 26 30 32 C38 38 30 44 34 46" stroke="#bfe9ff" stroke-width="3.4"
+        fill="none" stroke-linecap="round"/><circle cx="35" cy="47" r="3.4" fill="#bfe9ff"/></g>`,
+    sangue: `<g><path d="M28 10 C36 22 40 28 40 34 A12 12 0 0 1 16 34 C16 28 20 22 28 10 Z"
+        fill="#ff3d8b" opacity=".8"/></g>`,
+  };
+
+  const MUCUS_TYPES = [
+    ['seco', 'seco', 'nada ou quase nada; sensação seca'],
+    ['grudento', 'grudento', 'pegajoso, opaco, gruda no dedo'],
+    ['cremoso', 'cremoso', 'creme branco, liso, sem esticar'],
+    ['elastico', 'clara de ovo', 'transparente, escorregadio, estica 2–5 cm'],
+    ['sangue', 'sangue', 'muco mascarado pelo fluxo'],
+  ];
+  const SUBPHASE_MUCUS = {
+    menstrual: ['sangue'], folicular_inicial: ['seco', 'grudento'],
+    folicular_tardia: ['cremoso', 'elastico'], ovulatoria: ['elastico'],
+    lutea_inicial: ['grudento', 'cremoso'], lutea_media: ['cremoso', 'seco'],
+    lutea_final: ['seco', 'grudento'],
+  };
+
+  function cycleHormoneCard(cy) {
+    const sp = cy.subphase || {};
+    const card = el('div', 'card');
+    card.style.marginTop = '12px';
+    card.innerHTML = '<h2>Níveis esperados hoje</h2>';
+    card.appendChild(el('div', 'tiny dim', esc(sp.nome ? 'subfase: ' + sp.nome : '') +
+      ' · padrão da fase, não é medição'));
+
+    const chartWrap = el('div', 'cy-chart-wrap');
+    chartWrap.innerHTML = hormoneChart(cy);
+    card.appendChild(chartWrap);
+
+    const legend = el('div', 'row wrap cy-legend');
+    ['Progesterona', 'Estrogênio', 'Testosterona', 'LH · FSH'].forEach((n) => {
+      const item = el('span', 'cy-leg');
+      item.innerHTML = `<i style="background:${HORMONE_COLORS[n]}"></i>${esc(n)}`;
+      legend.appendChild(item);
+    });
+    card.appendChild(legend);
+
+    const list = el('div', 'cy-horm');
+    (sp.hormonios || []).forEach((h) => {
+      const row = el('div', 'cy-horm-row');
+      row.innerHTML = `<span class="cy-horm-name">${esc(h.name)}</span>
+        <span class="cy-horm-lvl" style="color:${HORMONE_COLORS[h.name] || 'var(--ink)'}">${esc(h.level)}</span>
+        <span class="cy-horm-note">${esc(h.note || '')}</span>`;
+      list.appendChild(row);
+    });
+    card.appendChild(list);
+    if (sp.corpo) card.appendChild(el('div', 'small muted cy-body', esc(sp.corpo)));
+    return card;
+  }
+
+  function cycleMucusCard(cy) {
+    const sp = cy.subphase || {};
+    const active = SUBPHASE_MUCUS[sp.key] || [];
+    const card = el('div', 'card');
+    card.style.marginTop = '12px';
+    card.innerHTML = '<h2>Corrimento esperado</h2>';
+
+    const grid = el('div', 'mu-grid');
+    for (const [key, label, desc] of MUCUS_TYPES) {
+      const box = el('div', 'mu-card' + (active.indexOf(key) >= 0 ? ' on' : ''));
+      box.innerHTML = `<svg viewBox="0 0 56 56" width="56" height="56">${MUCUS_SVG[key]}</svg>
+        <div class="mu-name">${esc(label)}</div>
+        <div class="mu-desc">${esc(desc)}</div>`;
+      grid.appendChild(box);
+    }
+    card.appendChild(grid);
+    card.appendChild(el('div', 'small muted cy-mucus', esc(sp.muco || '')));
+    card.appendChild(el('div', 'tiny dim', 'os destacados são os esperados nesta fase'));
+    return card;
+  }
+
+  function cycleSymptomsCard(cy) {
+    const card = el('div', 'card');
+    card.style.marginTop = '12px';
+    card.innerHTML = '<h2>O que você costuma sentir nessa fase</h2>';
+    card.appendChild(el('div', 'tiny dim',
+      'só o que você registrou na fase ' + esc(cy.phase_label || '') + ' — nada de outras fases'));
+    const rows = (cy.phase_symptoms || []).filter((s) => s.count > 0);
+    if (!rows.length) {
+      card.appendChild(el('div', 'empty', 'ainda sem registro suficiente nessa fase.'));
+      return card;
+    }
+    const list = el('div', 'row wrap cy-syms');
+    rows.forEach((s) => {
+      const chip = el('span', 'chip moss', esc(s.tag) + ' · ' + s.count + 'x');
+      chip.title = 'dia médio ' + s.avg_day + ' do ciclo';
+      list.appendChild(chip);
+    });
+    card.appendChild(list);
+    card.appendChild(el('div', 'tiny dim',
+      'dia médio entre parênteses no hover · registre no Hermes: “cólica leve, energia 3”'));
+    return card;
+  }
+
   // --------------------------------------------------------------------- boot
   // ---------------------------------------------------------------- mídia kit
   // Fonte única das mídias do site anabastos.me/dj: /opt/data/mediakit (NAS).
@@ -2487,6 +2658,7 @@
     const b = ev.target.closest('.tab');
     if (!b) return;
     TAB = b.dataset.tab;
+    FORCE_RENDER = true;
     if (TAB !== 'eventos') { EV.mounted = false; }
     else { EV.loaded = false; EV.loading = false; }   // volta na aba = busca de novo
     if (TAB !== 'tabs') { SH.mounted = false; }

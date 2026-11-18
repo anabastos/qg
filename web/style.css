@@ -79,9 +79,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 
 /* ---------------------------------------------------------------- tabs */
 .tabs {
-  display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
-  padding: 2px 0 14px; position: sticky; top: 0; z-index: 20;
-  background: linear-gradient(var(--bg) 70%, rgba(12, 14, 17, .85));
+  display: flex; flex-wrap: wrap; gap: 6px; scrollbar-width: none;
+  padding: 2px 0 12px; position: sticky; top: 0; z-index: 20;
+  background: linear-gradient(var(--bg) 78%, rgba(12, 14, 17, .85));
   -webkit-overflow-scrolling: touch;
 }
 .tabs::-webkit-scrollbar { display: none; }
@@ -89,12 +89,13 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   border: 1px solid transparent; background: transparent; color: var(--ink-soft);
   padding: 8px 14px; border-radius: 999px; font-size: 14px; cursor: pointer;
   white-space: nowrap; transition: .15s; font-weight: 500;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+@media (max-width: 520px) {
+  .tabs { gap: 5px; }
+  .tab { padding: 6px 10px; font-size: 12.5px; }
 }
 .tab:hover { color: var(--ink); background: var(--card); }
-/* dez abas: no desktop quebra em duas linhas em vez de esconder as últimas */
-@media (min-width: 760px) {
-  .tabs { flex-wrap: wrap; overflow-x: visible; }
-}
 .tab.on { background: linear-gradient(100deg, var(--neon) 10%, #b6ff7a 62%, var(--pink) 128%);
   color: #06140a; font-weight: 700; box-shadow: var(--glow); }
 
@@ -470,3 +471,41 @@ input[type="file"]::file-selector-button:hover {
   .ag-moon { font-size: 10px; }
   .ag-grid { gap: 4px; }
 }
+
+/* --------------------------------------------------- ciclo: gráfico e muco */
+.cy-chart-wrap { margin: 10px 0 4px; background: var(--bg-soft); border: 1px solid var(--line);
+  border-radius: 12px; padding: 6px 8px; }
+.cy-chart { width: 100%; height: auto; display: block; }
+.cy-legend { gap: 12px; margin: 8px 0 10px; }
+.cy-leg { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--ink-dim); }
+.cy-leg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.cy-horm { display: flex; flex-direction: column; gap: 6px; }
+.cy-horm-row { display: grid; grid-template-columns: 92px 132px 1fr; gap: 8px; align-items: baseline;
+  font-size: 12.5px; }
+.cy-horm-name { color: var(--ink-soft); font-weight: 600; }
+.cy-horm-lvl { font-weight: 700; font-size: 12px; letter-spacing: .02em; white-space: nowrap; }
+.cy-horm-note { color: var(--ink-dim); }
+.cy-body { margin-top: 10px; }
+.cy-mucus { margin-top: 10px; }
+.cy-syms { gap: 8px; margin: 8px 0 6px; }
+@media (max-width: 560px) {
+  .cy-horm-row { grid-template-columns: 1fr; gap: 2px; }
+  .cy-horm-note { font-size: 12px; }
+}
+
+/* tipos de corrimento */
+.mu-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 10px 0 4px; }
+@media (max-width: 700px) { .mu-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.mu-card { border: 1px solid var(--line); border-radius: 12px; padding: 8px 6px; text-align: center;
+  background: var(--card-2); opacity: .55; }
+.mu-card.on { opacity: 1; border-color: rgba(109, 255, 58, .5);
+  background: rgba(109, 255, 58, .06); box-shadow: 0 0 0 1px rgba(109, 255, 58, .12) inset; }
+.mu-card svg { display: block; margin: 0 auto 4px; }
+.mu-name { font-size: 11.5px; font-weight: 600; color: var(--ink); }
+.mu-desc { font-size: 10px; color: var(--ink-dim); line-height: 1.35; margin-top: 2px; }
+
+/* home: ciclo à esquerda do próximo; no celular o próximo vem primeiro */
+@media (max-width: 760px) {
+  .home-top .hw-next { order: -1; }
+}
+.hw-cycle .ring, .hw-next .ring { flex: none; }

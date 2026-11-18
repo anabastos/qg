@@ -352,9 +352,61 @@ def build_cycle() -> dict:
         patterns = []
 
     phase = c["phase"]
+
+    # subfase hormonal (base do gráfico e do texto do relatório)
+    subfase = {}
+    try:
+        sp_key = mod.subphase(c["day"], c["period_len"], c["ovulation_day"])
+        sp = mod.SUBPHASES[sp_key]
+        subfase = {
+            "key": sp_key, "nome": sp["nome"],
+            "hormonios": [{"name": n, "level": lvl, "note": note}
+                          for n, lvl, note in sp["hormonios"]],
+            "corpo": sp["corpo"], "muco": sp["muco"],
+        }
+    except Exception as exc:  # noqa: BLE001
+        fail("ciclo_subfase", exc)
+
+    # sintomas que ela registrou NA FASE ATUAL (nada das outras fases)
+    phase_symptoms = []
+    try:
+        st = mod.cycle_stats(d)
+        by_tag: dict[str, dict] = {}
+        for s in d.get("symptoms", []):
+            try:
+                sd = mod.parse_date(s["date"])
+            except Exception:  # noqa: BLE001
+                continue
+            prev = [x for x in st["starts"] if x <= sd]
+            if not prev:
+                continue
+            cday = (sd - prev[-1]).days + 1
+            ph = mod.phase_for(cday, st["period_len"],
+                               max(8, st["cycle_len"] - st["luteal_len"]), st["cycle_len"])
+            if ph != phase:
+                continue
+            for tag in (s.get("tags") or []):
+                slot = by_tag.setdefault(tag, {"days": set(), "cdays": []})
+                if sd in slot["days"]:
+                    continue
+                slot["days"].add(sd)
+                slot["cdays"].append(cday)
+        for tag, slot in by_tag.items():
+            cdays = slot["cdays"]
+            phase_symptoms.append({
+                "tag": tag, "count": len(slot["days"]),
+                "avg_day": round(sum(cdays) / len(cdays)),
+                "days": sorted(slot["days"].isoformat() for _ in [0]) if False else len(cdays),
+            })
+        phase_symptoms.sort(key=lambda x: (-x["count"], x["tag"]))
+    except Exception as exc:  # noqa: BLE001
+        fail("ciclo_sintomas_fase", exc)
+
     return {
         "ok": True, "empty": False,
         "day": c["day"], "phase": phase,
+        "subphase": subfase,
+        "phase_symptoms": phase_symptoms,
         "phase_label": PHASE_LABEL.get(phase, phase),
         "phase_emoji": PHASE_EMOJI.get(phase, "🌸"),
         "cycle_len": c["cycle_len"], "period_len": c["period_len"],
