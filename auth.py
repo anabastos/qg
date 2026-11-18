@@ -171,6 +171,23 @@ def state_ok(state: str | None) -> bool:
         return False
 
 
+def setup_token(ttl: int = 86400) -> str:
+    """Link de uso único-ish pro /setup, pra quando ela não tem sessão aberta."""
+    exp = int(time.time()) + ttl
+    sig = hmac.new(session_secret(), f"setup.{exp}".encode(), hashlib.sha256).hexdigest()[:24]
+    return f"{exp}.{sig}"
+
+
+def setup_token_ok(token: str | None) -> bool:
+    exp, _, sig = str(token or "").partition(".")
+    if not exp.isdigit() or not sig:
+        return False
+    expect = hmac.new(session_secret(), f"setup.{exp}".encode(), hashlib.sha256).hexdigest()[:24]
+    if not hmac.compare_digest(sig, expect):
+        return False
+    return int(exp) > time.time()
+
+
 def authorize_url(state: str) -> str:
     client = google_client()
     if not client:

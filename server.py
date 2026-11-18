@@ -260,9 +260,6 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/mediakit/file/") or path.startswith("/mediakit/thumb/"):
             return self.mk_public_file(path)
 
-        email = self._session_email()
-        if not email:
-            return self._redirect(f"{BASE}/login")
 
         if path in ("/", ""):
             return self.serve_static("index.html")
@@ -279,7 +276,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"email": email, "auth": auth.status()})
 
         if path in ("/setup", "/setup/"):
+            if not (self._session_email() or auth.setup_token_ok(
+                    parse_qs(urlparse(self.path).query).get("t", [""])[0])):
+                return self._redirect(f"{BASE}/login")
             return self.setup_page()
+
+        email = self._session_email()
+        if not email:
+            return self._redirect(f"{BASE}/login")
 
         if path == "/api/mediakit":
             return self._json({"ok": True, **mk_mod.list_public()})
@@ -345,6 +349,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/logout":
             return self._json({"ok": True}, cookie=self._clear_cookie())
 
+        if path == "/api/setup/google":
+            return self.setup_google(body)
+
         email = self._session_email()
         if not email:
             return self._json({"ok": False, "error": "sem sessão"}, 401)
@@ -363,9 +370,6 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/todo/toggle":
             return self.todo_toggle(body)
-
-        if path == "/api/setup/google":
-            return self.setup_google(body)
 
         if path.startswith("/api/events"):
             return self.events_post(path, body)
@@ -644,7 +648,8 @@ document.getElementById('f').addEventListener('submit', async (ev) => {{
     const r = await fetch('{BASE}/api/setup/google', {{
       method: 'POST', headers: {{'Content-Type': 'application/json'}},
       body: JSON.stringify({{client_id: document.getElementById('cid').value.trim(),
-                             client_secret: document.getElementById('csec').value.trim()}}),
+                             client_secret: document.getElementById('csec').value.trim(),
+                             t: new URLSearchParams(location.search).get('t') || ''}}),
     }});
     const d = await r.json();
     m.textContent = d.ok ? '✅ salvo (' + d.client_id_tail + ') — agora volta ao login e entra com Google.'
@@ -658,6 +663,8 @@ document.getElementById('f').addEventListener('submit', async (ev) => {{
         self._send(200, body.encode(), "text/html; charset=utf-8")
 
     def setup_google(self, body: dict) -> None:
+        if not (self._session_email() or auth.setup_token_ok(body.get("t"))):
+            return self._json({"ok": False, "error": "sem sessão (abre o link de setup de novo)"}, 401)
         cid = str(body.get("client_id") or "").strip()
         secret = str(body.get("client_secret") or "").strip()
         if not re.fullmatch(r"[0-9A-Za-z_-]+\.apps\.googleusercontent\.com", cid):
