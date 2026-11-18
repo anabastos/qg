@@ -180,6 +180,19 @@ def _thumb_image(src: str, dest_base: str) -> dict:
     Image = _pil()
     meta = {}
     if Image is None:
+        # sem PIL: ffmpeg dá conta de imagem também (webp/jpg), só sem width/height
+        ff = _ffmpeg()
+        if not ff:
+            return meta
+        out = dest_base + ".webp"
+        try:
+            subprocess.run([ff, "-y", "-v", "error", "-i", src, "-frames:v", "1",
+                            "-vf", f"scale='min({THUMB_MAX},iw)':-2", "-q:v", "4", out],
+                           capture_output=True, timeout=60)
+            if os.path.exists(out) and os.path.getsize(out) > 0:
+                meta["thumb"] = out
+        except Exception as exc:  # noqa: BLE001
+            meta["thumb_error"] = str(exc)
         return meta
     try:
         with Image.open(src) as im:

@@ -390,3 +390,14 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   overflow: hidden; background: #07080a; }
 .mk-preview img { width: 100%; max-height: 420px; object-fit: contain; display: block; }
 .mk-preview video { width: 100%; max-height: 420px; display: block; background: #000; }
+
+/* input de arquivo combina com o tema (o nativo branco quebra o escuro) */
+input[type="file"] { color: var(--ink-dim); font-size: 12.5px; cursor: pointer; max-width: 100%; }
+input[type="file"]::file-selector-button {
+  font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; margin-right: 10px;
+  background: var(--card-2); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 9px; padding: 7px 12px;
+}
+input[type="file"]::file-selector-button:hover {
+  border-color: rgba(109, 255, 58, .55); color: var(--neon);
+}

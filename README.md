@@ -2,8 +2,79 @@
 
 App web pessoal da Ana, dentro de `https://app.portellolabs.co/qg`.
 
-Um lugar só para o dia: clima + o que vestir, agenda com hora de sair, ciclo,
-tarefas, trânsitos e a caixa (e-mails + WhatsApp).
+Dez abas num lugar só: o dia (clima, roupa, agenda com hora de sair, ciclo,
+trânsitos), tarefas e a caixa (e-mails + WhatsApp) — mais a parte de trabalho:
+**eventos** (agenda + mídia + post no site), **mídia kit** do site, **tabs/sheets**
+e **roteiros** escritos por conversa.
+
+## Telas
+
+Interface escura, verde neon como acento, feita pra ler no celular e no desktop.
+As capturas são do app rodando com dados reais (`docs/screenshots/`).
+
+### Hoje — o dia em uma tela
+Clima com janela de chuva e UV, o que vestir/levar, próximo compromisso com hora de
+sair, ciclo, lua, tarefas e resumo da caixa.
+
+![Aba Hoje](docs/screenshots/hoje.webp)
+
+### Agenda — 14 dias com lua e ciclo
+Google Calendar com rota até o compromisso, fase da lua por dia e a camada do ciclo
+(menstruação prevista, janela fértil, ovulação, TPM).
+
+![Aba Agenda](docs/screenshots/agenda.webp)
+
+### Ciclo
+Dia, fase, anel do ciclo, previsões, histórico e padrões de sintoma.
+
+![Aba Ciclo](docs/screenshots/ciclo.webp)
+
+### Tarefas
+O `ana-todo.md` com marcar/desmarcar — o mesmo arquivo que o Hermes usa.
+
+![Aba Tarefas](docs/screenshots/tarefas.webp)
+
+### Trânsitos
+Lua, eclipses, trânsitos do dia, estações e aspectos de fundo.
+
+![Aba Trânsitos](docs/screenshots/transitos.webp)
+
+### Eventos — do rolê ao post no site
+Título, data, hora, duração e local viram evento no Google Calendar; mídia vai pro
+NAS; o post é publicado em `anabastos.me/dj` por pull request, e o caderno guarda o
+brainstorm com referências (Tidal, Spotify, YouTube, SoundCloud).
+
+![Aba Eventos](docs/screenshots/eventos.webp)
+
+### Mídia — o mídia kit do site
+Logos, fotos, vídeos de festa e presskit numa pasta do NAS. Dedupe por sha256,
+miniaturas webp, publicar/tirar do site com um clique (o site lê o manifesto público).
+
+![Aba Mídia](docs/screenshots/midia.webp)
+
+### Tabs — violão, teclado, ukulele
+Link ou PDF, com tags de instrumento, dificuldade e as suas. Filtro: OU dentro da
+categoria, E entre categorias.
+
+![Aba Tabs](docs/screenshots/tabs.webp)
+
+### Roteiros — content writer por conversa
+Projeto + chat: você joga informação solta e o roteiro em markdown é reescrito
+inteiro a cada mensagem (DeepSeek), com copiar/baixar `.md`.
+
+![Aba Roteiros](docs/screenshots/roteiros.webp)
+
+### Caixa — e-mails e WhatsApp
+As 3 contas de e-mail das últimas 24 h e o WhatsApp (no vácuo + conversas esperando
+resposta).
+
+![Aba Caixa](docs/screenshots/caixa.webp)
+
+### No celular
+
+| Hoje | Mídia |
+|---|---|
+| <img src="docs/screenshots/hoje-mobile.webp" width="260" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="260" alt="Mídia no celular"> |
 
 ## Como roda
 
@@ -144,6 +215,8 @@ Logar sem Google (local): `curl -X POST localhost:8792/qg/auth/token -d '{"key":
 - **Eventos** — cadastro de rolê (título, data, hora, duração, local), mídia no
   NAS, parâmetros do post e publicação em `anabastos.me/dj` por PR, com caderno
   de brainstorm e referências musicais (Tidal, Spotify, YouTube, SoundCloud).
+- **Mídia** — mídia kit do site: logos, fotos, vídeos e presskit no NAS, dedupe
+  por sha256, miniaturas e publicar/tirar do site com um clique.
 - **Tabs** — tabs de violão, sheets de teclado e cifras de ukulele: link ou PDF
   (no NAS), com filtro por tags.
 - **Roteiros** — content writer: projeto + conversa, e o roteiro em markdown vai
