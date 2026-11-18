@@ -44,7 +44,7 @@ WEEKDAY_FULL = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira",
                 "sexta-feira", "sábado", "domingo"]
 WEEKDAY_SHORT = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
 MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
-CAL_DAYS = 14          # dias mostrados na aba agenda
+CAL_DAYS = 62          # janela carregada (mês atual + 2): lista, semana e mês usam isso
 EMAIL_HOURS = 24
 WA_HOURS = 24
 WA_STALE_HOURS = 6     # 1:1 parado há mais que isso = esperando resposta
@@ -258,7 +258,8 @@ def route_for(sources, cfg: dict, ev: dict, key: str) -> dict | None:
 
 def build_agenda(sources, cfg: dict, key: str) -> dict:
     today = now_brt()
-    start = today.replace(hour=0, minute=0, second=0, microsecond=0)
+    # começa no dia 1º do mês: a view de mês precisa dos dias que já passaram
+    start = today.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     end = start + timedelta(days=CAL_DAYS)
     token = auth.access_token()
     if not token:
@@ -411,8 +412,9 @@ def build_astro() -> dict:
     upcoming = sorted((jd, nm) for jd, nm in ((nf, "Nova"), (nfl, "Cheia")) if jd > 0)
 
     per_day = []
+    first = today.replace(day=1)
     for i in range(CAL_DAYS):
-        dt = datetime(today.year, today.month, today.day) + timedelta(days=i)
+        dt = datetime(first.year, first.month, first.day) + timedelta(days=i)
         jd = mod.jd_from_local(dt.replace(hour=12))
         nm, em, _el, il = mod.phase_info(jd)
         per_day.append({"date": dt.date().isoformat(), "name": nm, "emoji": em,
@@ -443,8 +445,22 @@ def build_astro() -> dict:
             body = body[idx:]
             break
 
+    # posições dos planetas agora + o que cada um significa no signo em que está
+    planets = []
+    try:
+        import astro_signs  # noqa: PLC0415
+        jd_now = mod.jd_from_local(now_brt().replace(tzinfo=None))
+        for name in astro_signs.ORDER:
+            body = mod.BODY_BY_NAME[name]
+            l, speed = mod.lon(jd_now, body)
+            sign, deg = mod.sign_of(l)
+            planets.append(astro_signs.planet_payload(name, sign, deg, speed < 0))
+    except Exception as exc:  # noqa: BLE001
+        fail("astro_planets", exc)
+
     return {
         "ok": bool(text),
+        "planets": planets,
         "moon": {"name": pname, "emoji": pemoji, "illum": round(illum),
                  "sign": mod.fmt_pos(moon_l), "elong": round(elong, 1)},
         "next": [{"name": nm, "dm": dshort(mod.local_dt(jd).date()),

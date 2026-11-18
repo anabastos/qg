@@ -322,6 +322,138 @@
   }
 
   // ------------------------------------------------------------------- Agenda
+  // ------------------------------------------------------------------ Agenda
+  let AGENDA_VIEW = 'lista';
+  let AGENDA_OFF = 0;          // semanas (semana) ou meses (mês)
+  const MESES_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
+                    'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+  function agDay(iso) { return new Date(iso + 'T12:00:00Z'); }
+  function agIsoOf(d) { return d.toISOString().slice(0, 10); }
+  function agAdd(d, n) { const x = new Date(d); x.setUTCDate(x.getUTCDate() + n); return x; }
+  function agMonday(d) {
+    const x = new Date(d);
+    const wd = x.getUTCDay();
+    return agAdd(x, wd === 0 ? -6 : 1 - wd);
+  }
+  function agMap() {
+    const m = {};
+    ((STATE.agenda || {}).days || []).forEach((d) => { m[d.date] = d; });
+    return m;
+  }
+  function agSame(a, b) { return a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10); }
+
+  function agCell(iso, opts) {
+    const o = opts || {};
+    const day = agMap()[iso];
+    const moon = moonFor(iso);
+    const mark = cycleMarkFor(iso);
+    const cell = el('div', 'ag-cell');
+    if (iso === (STATE.date || '')) cell.classList.add('today');
+    if (day && day.is_weekend) cell.classList.add('weekend');
+    if (o.other) cell.classList.add('other');
+
+    const top = el('div', 'ag-top');
+    top.innerHTML = `<span class="ag-d">${Number(iso.slice(8, 10))}</span>` +
+      (moon ? `<span class="ag-moon" title="${esc(moon.name)} ${moon.illum}%">${moon.emoji}</span>` : '');
+    cell.appendChild(top);
+    if (mark) {
+      const bar = el('div', 'ag-bar ' + mark.cls);
+      bar.title = mark.label;
+      cell.appendChild(bar);
+    }
+
+    const evs = (day && day.events) || [];
+    const max = o.max || 3;
+    const list = el('div', 'ag-evs');
+    evs.slice(0, max).forEach((ev) => {
+      const line = el('div', 'ag-ev' + (ev.past ? ' past' : ''));
+      line.innerHTML = ev.all_day
+        ? '<span class="ag-t">dia</span> ' + esc(ev.title)
+        : `<span class="ag-t">${esc(ev.hm || '')}</span> ${esc(ev.title)}`;
+      list.appendChild(line);
+    });
+    if (evs.length > max) {
+      list.appendChild(el('div', 'ag-more', '+' + (evs.length - max) + ' evento' + (evs.length - max > 1 ? 's' : '')));
+    }
+    cell.appendChild(list);
+    return cell;
+  }
+
+  function agNav(main, label, canPrev, canNext) {
+    const nav = el('div', 'ag-nav');
+    const prev = el('button', 'btn-sm', '‹');
+    prev.disabled = !canPrev;
+    prev.addEventListener('click', () => { AGENDA_OFF -= 1; render(); });
+    const mid = el('span', 'ag-label', esc(label));
+    const next = el('button', 'btn-sm', '›');
+    next.disabled = !canNext;
+    next.addEventListener('click', () => { AGENDA_OFF += 1; render(); });
+    const today = el('button', 'btn-sm', 'hoje');
+    today.addEventListener('click', () => { AGENDA_OFF = 0; render(); });
+    nav.appendChild(prev); nav.appendChild(mid); nav.appendChild(next); nav.appendChild(today);
+    main.appendChild(nav);
+  }
+
+  function renderAgendaSemana(main, days) {
+    const first = agDay(days[0].date);
+    const last = agDay(days[days.length - 1].date);
+    const todayIso = STATE.date || days[days.length - 1].date;
+    const anchor = agMonday(agDay(todayIso));          // semana de hoje = offset 0
+    let start = agAdd(anchor, AGENDA_OFF * 7);
+    if (start < agMonday(first)) start = agMonday(first);
+    const canPrev = agAdd(start, -7) >= agMonday(first);
+    const end = agAdd(start, 6);
+    const canNext = agAdd(end, 7) <= last;
+
+    const label = Number(agIsoOf(start).slice(8, 10)) + '/' + agIsoOf(start).slice(5, 7) +
+      ' – ' + Number(agIsoOf(end).slice(8, 10)) + '/' + agIsoOf(end).slice(5, 7);
+    agNav(main, 'semana de ' + label, canPrev, canNext);
+
+    const card = el('div', 'card');
+    const head = el('div', 'ag-grid ag-head');
+    ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].forEach((d) => {
+      head.appendChild(el('div', 'ag-hcell', d));
+    });
+    card.appendChild(head);
+    const grid = el('div', 'ag-grid ag-week');
+    for (let i = 0; i < 7; i++) {
+      const iso = agIsoOf(agAdd(start, i));
+      grid.appendChild(agCell(iso, { max: 6 }));
+    }
+    card.appendChild(grid);
+    main.appendChild(card);
+  }
+
+  function renderAgendaMes(main, days) {
+    const first = agDay(days[0].date);
+    const last = agDay(days[days.length - 1].date);
+    const m0 = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + AGENDA_OFF, 1, 12));
+    const m1 = new Date(Date.UTC(m0.getUTCFullYear(), m0.getUTCMonth() + 1, 0, 12));
+    const canPrev = agMonday(m0) > first || agIsoOf(agMonday(m0)) >= agIsoOf(first);
+    const canNext = agAdd(m1, 1) <= last;
+
+    const mLabel = MESES_PT[m0.getUTCMonth()];
+    agNav(main, mLabel.charAt(0).toUpperCase() + mLabel.slice(1) + ' ' + m0.getUTCFullYear(),
+          canPrev, canNext);
+
+    const card = el('div', 'card');
+    const head = el('div', 'ag-grid ag-head');
+    ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].forEach((d) => head.appendChild(el('div', 'ag-hcell', d)));
+    card.appendChild(head);
+
+    const grid = el('div', 'ag-grid ag-month');
+    let cur = agMonday(m0);
+    while (cur <= m1 || cur.getUTCDay() !== 1) {
+      const iso = agIsoOf(cur);
+      grid.appendChild(agCell(iso, { max: 2, other: cur.getUTCMonth() !== m0.getUTCMonth() }));
+      cur = agAdd(cur, 1);
+      if (grid.childElementCount > 42) break;
+    }
+    card.appendChild(grid);
+    main.appendChild(card);
+  }
+
   function renderAgenda(main) {
     const ag = STATE.agenda || {};
     const days = ag.days || [];
@@ -331,6 +463,15 @@
         : el('div', 'card', '<div class="empty">agenda indisponível agora</div>'));
       return;
     }
+
+    const seg = el('div', 'seg ag-views');
+    [['lista', '14 dias'], ['semana', 'Semana'], ['mes', 'Mês']].forEach(([v, label]) => {
+      const b = el('button', AGENDA_VIEW === v ? 'on' : '', label);
+      b.addEventListener('click', () => { AGENDA_VIEW = v; AGENDA_OFF = 0; render(); });
+      seg.appendChild(b);
+    });
+    main.appendChild(seg);
+
     const legend = el('div', 'row wrap');
     legend.style.marginBottom = '12px';
     legend.innerHTML = `<span class="chip pink">🩸 menstruação prevista</span>
@@ -338,7 +479,12 @@
       <span class="chip orchid">🌙 TPM</span>`;
     main.appendChild(legend);
 
-    for (const d of days) {
+    if (AGENDA_VIEW === 'semana') return renderAgendaSemana(main, days);
+    if (AGENDA_VIEW === 'mes') return renderAgendaMes(main, days);
+
+    const todayIso = STATE.date || days[days.length - 1].date;
+    const from = days.filter((d) => d.date >= todayIso).slice(0, 14);
+    for (const d of from) {
       const card = el('div', 'card day' + (d.is_today ? ' today' : ''));
       card.style.marginBottom = '10px';
       const moon = moonFor(d.date);
@@ -531,6 +677,8 @@
         </div>
       </div>`;
     main.appendChild(c);
+
+    main.appendChild(renderPlanetsCard(ast));
 
     if ((ast.eclipses || []).length) {
       const e = el('div', 'card');
@@ -1848,6 +1996,116 @@
     danger.appendChild(del);
     card.appendChild(danger);
     main.appendChild(card);
+  }
+
+  // -------------------------------------------------------- planetas (desenho)
+  const PL_DECOR = {
+    Lua: (u) => `<circle cx="28" cy="30" r="6" fill="#0b0d10" opacity=".16"/>
+      <circle cx="45" cy="42" r="8" fill="#0b0d10" opacity=".13"/>
+      <circle cx="34" cy="48" r="3.4" fill="#0b0d10" opacity=".18"/>`,
+    Mercúrio: (u) => `<circle cx="30" cy="29" r="4" fill="#0b0d10" opacity=".22"/>
+      <circle cx="44" cy="40" r="5.5" fill="#0b0d10" opacity=".16"/>
+      <circle cx="32" cy="46" r="2.6" fill="#0b0d10" opacity=".24"/>`,
+    Vênus: (u) => `<path d="M18 32 Q36 20 54 30" stroke="#fff" stroke-width="3" fill="none" opacity=".22"/>
+      <path d="M20 44 Q36 34 52 42" stroke="#fff" stroke-width="2.4" fill="none" opacity=".16"/>`,
+    Marte: (u) => `<ellipse cx="36" cy="17" rx="13" ry="5" fill="#fff" opacity=".35"/>
+      <path d="M24 44 Q32 38 40 44 T54 46" stroke="#3a1207" stroke-width="4" fill="none" opacity=".25"/>
+      <circle cx="46" cy="32" r="4" fill="#3a1207" opacity=".18"/>`,
+    Júpiter: (u) => `<rect x="6" y="26" width="60" height="5" fill="#8a5124" opacity=".35"/>
+      <rect x="6" y="36" width="60" height="4" fill="#fff0d0" opacity=".22"/>
+      <rect x="6" y="44" width="60" height="6" fill="#8a5124" opacity=".28"/>
+      <ellipse cx="47" cy="41" rx="7" ry="4" fill="#b03a2a" opacity=".55"/>`,
+    Saturno: (u) => `<ellipse cx="36" cy="38" rx="33" ry="9" fill="none" stroke="#f0dcae"
+      stroke-width="3.5" opacity=".75" transform="rotate(-16 36 36)"/>
+      <ellipse cx="36" cy="38" rx="26" ry="6" fill="none" stroke="#8a7647"
+      stroke-width="1.6" opacity=".5" transform="rotate(-16 36 36)"/>`,
+    Urano: (u) => `<rect x="6" y="33" width="60" height="4" fill="#0e4f52" opacity=".2"/>`,
+    Netuno: (u) => `<rect x="6" y="28" width="60" height="5" fill="#1b2a6b" opacity=".35"/>
+      <ellipse cx="42" cy="42" rx="8" ry="5" fill="#1b2a6b" opacity=".4"/>`,
+    Plutão: (u) => `<circle cx="28" cy="30" r="5" fill="#3a2450" opacity=".3"/>
+      <circle cx="45" cy="44" r="6" fill="#3a2450" opacity=".25"/>`,
+    Sol: (u) => `<circle cx="36" cy="36" r="24" fill="#fff3b0" opacity=".28"/>`,
+  };
+
+  function planetSvg(p) {
+    const slug = 'pl-' + (p.name || '').toLowerCase().replace(/[^a-z]/g, '');
+    const c = p.color || '#a3b0ad';
+    const decor = (PL_DECOR[p.name] || (() => ''))(slug);
+    return `<svg viewBox="0 0 72 72" width="72" height="72" role="img" aria-label="${esc(p.name || '')}">
+      <defs>
+        <radialGradient id="${slug}" cx="34%" cy="30%" r="78%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity=".92"/>
+          <stop offset="28%" stop-color="${c}"/>
+          <stop offset="72%" stop-color="${c}"/>
+          <stop offset="100%" stop-color="#000000" stop-opacity=".55"/>
+        </radialGradient>
+        <clipPath id="${slug}-c"><circle cx="36" cy="36" r="26"/></clipPath>
+        <filter id="${slug}-g" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="3.2" result="b"/>
+          <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+      <circle cx="36" cy="36" r="27" fill="${c}" opacity=".16"/>
+      <g filter="url(#${slug}-g)">
+        <circle cx="36" cy="36" r="26" fill="url(#${slug})"/>
+        <g clip-path="url(#${slug}-c)">${decor}</g>
+      </g>
+    </svg>`;
+  }
+
+  function planetCard(p) {
+    const card = el('div', 'pl-card');
+    card.style.setProperty('--pl', p.color || 'var(--neon)');
+    const orb = el('div', 'pl-orb');
+    orb.innerHTML = planetSvg(p);
+    card.appendChild(orb);
+
+    const info = el('div', 'pl-info');
+    const head = el('div', 'pl-head');
+    head.innerHTML = `<span class="pl-glyph">${esc(p.glyph || '')}</span>
+      <b>${esc(p.name || '')}</b>
+      <span class="pl-pos">${esc(p.sign || '')} ${esc(p.deg_str || '')}</span>
+      ${p.retro ? '<span class="chip pink rbadge">℞ retrógrado</span>' : ''}`;
+    info.appendChild(head);
+    info.appendChild(el('div', 'pl-mean', esc(p.meaning || '')));
+    info.appendChild(el('div', 'pl-text', esc(p.text || '')));
+
+    if ((p.all || []).length) {
+      const det = document.createElement('details');
+      det.className = 'pl-all';
+      const sum = document.createElement('summary');
+      sum.textContent = 'o que ' + (p.name || '') + ' faz em cada signo';
+      det.appendChild(sum);
+      const ul = el('ul', 'pl-list');
+      for (const row of p.all) {
+        const li = document.createElement('li');
+        li.className = row.sign === p.sign ? 'on' : '';
+        li.innerHTML = '<b>' + esc(row.sign) + '</b> ' + esc(row.text || '');
+        ul.appendChild(li);
+      }
+      det.appendChild(ul);
+      info.appendChild(det);
+    }
+    info.appendChild(el('div', 'tiny dim', 'passa ' + (p.cycle || '—') + ' em cada signo'));
+    card.appendChild(info);
+    return card;
+  }
+
+  function renderPlanetsCard(ast) {
+    const planets = ast.planets || [];
+    const card = el('div', 'card');
+    card.style.marginTop = '12px';
+    card.innerHTML = '<h2>O céu agora</h2>';
+    if (!planets.length) {
+      card.appendChild(el('div', 'empty', 'Posições dos planetas ainda não carregaram.'));
+      return card;
+    }
+    card.appendChild(el('div', 'tiny dim',
+      'Onde cada planeta está neste momento e o que ele pede ali. Toque em um pra ver os 12 signos.'));
+    const grid = el('div', 'pl-grid');
+    planets.forEach((p) => grid.appendChild(planetCard(p)));
+    card.appendChild(grid);
+    return card;
   }
 
   // --------------------------------------------------------------------- boot

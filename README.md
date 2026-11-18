@@ -18,11 +18,17 @@ sair, ciclo, lua, tarefas e resumo da caixa.
 
 ![Aba Hoje](docs/screenshots/hoje.webp)
 
-### Agenda — 14 dias com lua e ciclo
-Google Calendar com rota até o compromisso, fase da lua por dia e a camada do ciclo
-(menstruação prevista, janela fértil, ovulação, TPM).
+### Agenda — 14 dias, semana ou mês
+Google Calendar com rota até o compromisso. Três visões: **14 dias**, **semana** e
+**mês** — as três com fase da lua e a camada do ciclo em cada dia (menstruação
+prevista, janela fértil, ovulação, TPM). No mês cada célula mostra a lua, a barra do
+ciclo e os eventos com horário; ↑↓ navega entre meses/semanas e "hoje" volta.
 
-![Aba Agenda](docs/screenshots/agenda.webp)
+![Agenda — visão de mês](docs/screenshots/agenda.webp)
+
+Visão de semana, com a agenda de cada dia aberta:
+
+![Agenda — visão de semana](docs/screenshots/agenda-semana.webp)
 
 ### Ciclo
 Dia, fase, anel do ciclo, previsões, histórico e padrões de sintoma.
@@ -34,8 +40,11 @@ O `ana-todo.md` com marcar/desmarcar — o mesmo arquivo que o Hermes usa.
 
 ![Aba Tarefas](docs/screenshots/tarefas.webp)
 
-### Trânsitos
-Lua, eclipses, trânsitos do dia, estações e aspectos de fundo.
+### Trânsitos — o céu agora, planeta por planeta
+Cada planeta tem um desenho próprio (com anel, faixas e manchas), a posição de
+agora, o que ele significa e o que está pedindo no signo em que está. Tocar em
+"o que X faz em cada signo" abre os 12 signos com a leitura de cada um; ℞ marca
+retrógrado. Abaixo: lua, eclipses, trânsitos do dia, estações e aspectos de fundo.
 
 ![Aba Trânsitos](docs/screenshots/transitos.webp)
 
@@ -214,12 +223,13 @@ Logar sem Google (local): `curl -X POST localhost:8792/qg/auth/token -d '{"key":
 - **Hoje** — saudação, clima (agora, máx/mín, janela de chuva, UV), sugestão de
   roupa/levar, próximas horas, próximo compromisso com hora de sair, agenda do
   dia, ciclo, lua, tarefas e resumo da caixa.
-- **Agenda** — 14 dias do Google Calendar com rota, fases da lua por dia e
-  camada do ciclo (menstruação prevista, janela fértil, ovulação, TPM).
+- **Agenda** — Google Calendar em 14 dias, semana ou mês, com rota, fase da lua e
+  camada do ciclo em cada dia (menstruação prevista, janela fértil, ovulação, TPM).
 - **Ciclo** — dia, fase, anel do ciclo, previsões, histórico, padrões de sintoma
   e a leitura completa (mesmo texto do relatório diário).
 - **Tarefas** — o `ana-todo.md` com marcar/desmarcar (mesmo arquivo do Hermes).
-- **Trânsitos** — lua, eclipses, trânsitos do dia, estações e aspectos de fundo.
+- **Trânsitos** — planetas com desenho, significado e leitura do signo atual (mais
+  os 12 signos de cada planeta), lua, eclipses, trânsitos do dia e aspectos de fundo.
 - **Eventos** — cadastro de rolê (título, data, hora, duração, local), mídia no
   NAS, parâmetros do post e publicação em `anabastos.me/dj` por PR, com caderno
   de brainstorm e referências musicais (Tidal, Spotify, YouTube, SoundCloud).
