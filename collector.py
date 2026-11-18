@@ -503,8 +503,8 @@ def build_astro() -> dict:
         import astro_signs  # noqa: PLC0415
         jd_now = mod.jd_from_local(now_brt().replace(tzinfo=None))
         for name in astro_signs.ORDER:
-            body = mod.BODY_BY_NAME[name]
-            l, speed = mod.lon(jd_now, body)
+            corpo = mod.BODY_BY_NAME[name]      # NÃO usar 'body': é o markdown dos trânsitos
+            l, speed = mod.lon(jd_now, corpo)
             sign, deg = mod.sign_of(l)
             planets.append(astro_signs.planet_payload(name, sign, deg, speed < 0))
     except Exception as exc:  # noqa: BLE001

@@ -13,8 +13,10 @@ Interface escura, verde neon como acento, feita pra ler no celular e no desktop.
 As capturas são do app rodando com dados reais (`docs/screenshots/`).
 
 ### Hoje — o dia em uma tela
-Clima com janela de chuva e UV, o que vestir/levar, próximo compromisso com hora de
-sair, ciclo, lua, tarefas e resumo da caixa.
+Clima com janela de chuva e UV, o que vestir/levar e, logo abaixo, **a fase do ciclo à
+esquerda e o próximo compromisso à direita** (com hora de sair). Na linha seguinte, os
+**compromissos do dia à esquerda e as tarefas à direita**; no celular o próximo
+compromisso sobe para o topo. Fecha com o resumo da Inbox.
 
 ![Aba Hoje](docs/screenshots/hoje.webp)
 
@@ -30,8 +32,12 @@ Visão de semana, com a agenda de cada dia aberta:
 
 ![Agenda — visão de semana](docs/screenshots/agenda-semana.webp)
 
-### Ciclo
-Dia, fase, anel do ciclo, previsões, histórico e padrões de sintoma.
+### Ciclo — hormônios, corrimento e o que você sente
+Dia, fase e anel do ciclo; previsões, histórico e, no lugar do texto corrido:
+um **gráfico das quatro curvas hormonais** (progesterona, estrogênio, testosterona,
+LH·FSH) com marcador no dia de hoje e a leitura da subfase; uma caixa de **corrimento
+esperado** com cinco ilustrações (seco, grudento, cremoso, clara de ovo, sangue) e as
+da fase destacadas; e **só os sintomas que você registrou na fase atual**.
 
 ![Aba Ciclo](docs/screenshots/ciclo.webp)
 
@@ -55,7 +61,7 @@ brainstorm com referências (Tidal, Spotify, YouTube, SoundCloud).
 
 ![Aba Eventos](docs/screenshots/eventos.webp)
 
-### Mídia — o mídia kit do site
+### DJ — o mídia kit do site
 Logos, fotos, vídeos de festa e presskit numa pasta do NAS. Cada arquivo tem um
 **check "aparece no site"** (marcado por padrão) — desmarcar tira do site sem apagar
 nada, e tem "marcar/desmarcar todas" por categoria.
@@ -74,7 +80,7 @@ inteiro a cada mensagem (DeepSeek), com copiar/baixar `.md`.
 
 ![Aba Roteiros](docs/screenshots/roteiros.webp)
 
-### Caixa — e-mails e WhatsApp
+### Inbox — e-mails e WhatsApp
 As 3 contas de e-mail das últimas 24 h e o WhatsApp (no vácuo + conversas esperando
 resposta).
 
@@ -233,14 +239,14 @@ Logar sem Google (local): `curl -X POST localhost:8792/qg/auth/token -d '{"key":
 - **Eventos** — cadastro de rolê (título, data, hora, duração, local), mídia no
   NAS, parâmetros do post e publicação em `anabastos.me/dj` por PR, com caderno
   de brainstorm e referências musicais (Tidal, Spotify, YouTube, SoundCloud).
-- **Mídia** — mídia kit do site: logos, fotos, vídeos e presskit no NAS, dedupe
-  por sha256, miniaturas e um check por arquivo ("aparece no site", marcado por
-  padrão) pra publicar/tirar sem apagar.
+- **DJ** — mídia kit do site: logos, fotos, vídeos e presskit no NAS, dedupe por
+  sha256, miniaturas e um check por arquivo ("aparece no site", marcado por padrão)
+  pra publicar/tirar sem apagar. Também importa fotos do Google Drive.
 - **Tabs** — tabs de violão, sheets de teclado e cifras de ukulele: link ou PDF
   (no NAS), com filtro por tags.
 - **Roteiros** — content writer: projeto + conversa, e o roteiro em markdown vai
   sendo reescrito a cada mensagem.
-- **Caixa** — e-mails das 3 contas (24 h) e WhatsApp (no vácuo + conversas).
+- **Inbox** — e-mails das 3 contas (24 h) e WhatsApp (no vácuo + conversas).
 
 ## Eventos (aba `eventos`)
 
