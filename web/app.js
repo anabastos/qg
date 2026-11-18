@@ -119,6 +119,7 @@
     $('#dateSub').textContent = STATE.date_short + ' · ' + STATE.clock;
     if (TAB === 'eventos' && EV.mounted && EV.loaded) return;   // nao zera o que esta sendo digitado
     if (TAB === 'tabs' && SH.mounted && SH.loaded) return;
+    if (TAB === 'roteiros' && WR.mounted && WR.loaded) return;
     const main = $('#main');
     main.innerHTML = '';
     const warn = (STATE.errors || []).filter((e) => e.section !== 'rotas'
@@ -130,7 +131,7 @@
     const view = {
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
       tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
-      eventos: renderEventos, tabs: renderTabs,
+      eventos: renderEventos, tabs: renderTabs, roteiros: renderWriter,
     }[TAB];
     view(main);
     $('#footer').textContent = 'QG · dados de ' + (STATE.generated_at || '').slice(11, 16) +
@@ -1534,6 +1535,319 @@
     return card;
   }
 
+  // ---------------------------------------------------------------- Roteiros
+  const WR = { projects: [], kinds: [], open: null, model: '',
+               draft: { name: '', kind: 'roteiro de vídeo', tone: '', audience: '', brief: '' },
+               msg: '', loaded: false, loading: false, mounted: false,
+               status: '', busy: false, editScript: false };
+
+  function wMd(text) {
+    if (!text) return '';
+    const lines = esc(text).split('\n');
+    let out = [];
+    let inList = false;
+    const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
+    for (const raw of lines) {
+      const line = raw.replace(/\s+$/, '');
+      if (!line.trim()) { closeList(); continue; }
+      if (/^[━─—-]{3,}$/.test(line.trim())) { closeList(); out.push('<hr>'); continue; }
+      const h = line.match(/^(#{1,6})\s+(.*)$/);
+      if (h) {
+        closeList();
+        const lvl = Math.min(4, h[1].length + 1);   // # -> h2, ## -> h3, ### -> h4
+        out.push('<h' + lvl + '>' + inline(h[2]) + '</h' + lvl + '>');
+        continue;
+      }
+      const quote = line.match(/^&gt;\s?(.*)$/);
+      if (quote) { closeList(); out.push('<blockquote>' + inline(quote[1]) + '</blockquote>'); continue; }
+      const m = line.match(/^\s*[•\-*]\s+(.*)$/);
+      if (m) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push('<li>' + inline(m[1]) + '</li>');
+        continue;
+      }
+      closeList();
+      out.push('<p>' + inline(line) + '</p>');
+    }
+    closeList();
+    return out.join('');
+  }
+
+  async function wrApi(path, payload) {
+    const opts = payload === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    };
+    const res = await fetch(API + '/writer' + path, opts);
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
+  async function wrLoad() {
+    const data = await wrApi('');
+    WR.projects = data.projects || [];
+    WR.kinds = data.kinds || [];
+    WR.model = data.model || '';
+  }
+
+  function wrRender() {
+    if (TAB !== 'roteiros') return;
+    const main = $('#main');
+    main.innerHTML = '';
+    renderWriter(main);
+    if (WR.open) {
+      const box = $('#wrChat');
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  function renderWriter(main) {
+    WR.mounted = true;
+    if (!WR.loaded && !WR.loading) {
+      WR.loading = true;
+      wrLoad().then(() => { WR.loaded = true; WR.loading = false; wrRender(); })
+        .catch((e) => {
+          WR.loading = false;
+          main.innerHTML = '';
+          main.appendChild(el('div', 'banner', '⚠️ ' + esc(e.message || String(e))));
+        });
+    }
+    if (!WR.loaded) {
+      main.appendChild(el('div', 'card',
+        '<div class="skel" style="width:36%"></div><div class="skel" style="width:64%"></div>'));
+      return;
+    }
+    if (WR.status) main.appendChild(el('div', 'banner ok', esc(WR.status)));
+
+    if (WR.open) return wrProject(main);
+
+    const newCard = el('div', 'card');
+    newCard.appendChild(el('h3', '', '✍️ Novo projeto'));
+    const f = el('div', 'ev-form');
+    const n = evInput('text', WR.draft.name, 'ex.: Roteiro vídeo Sirikutico');
+    const k = document.createElement('select');
+    WR.kinds.forEach((kind) => {
+      const o = document.createElement('option');
+      o.value = kind; o.textContent = kind;
+      if (WR.draft.kind === kind) o.selected = true;
+      k.appendChild(o);
+    });
+    const tone = evInput('text', WR.draft.tone, 'ex.: cru, direto, sem hype');
+    const aud = evInput('text', WR.draft.audience, 'ex.: público de dnb/hardcore em SP');
+    const brief = document.createElement('textarea');
+    brief.rows = 3;
+    brief.value = WR.draft.brief || '';
+    brief.placeholder = 'o que é, pra quem, o que não pode faltar';
+    n.addEventListener('input', () => { WR.draft.name = n.value; });
+    k.addEventListener('change', () => { WR.draft.kind = k.value; });
+    tone.addEventListener('input', () => { WR.draft.tone = tone.value; });
+    aud.addEventListener('input', () => { WR.draft.audience = aud.value; });
+    brief.addEventListener('input', () => { WR.draft.brief = brief.value; });
+    f.appendChild(evField('Nome', n));
+    f.appendChild(evField('Tipo', k));
+    f.appendChild(evField('Tom', tone));
+    f.appendChild(evField('Público', aud));
+    f.appendChild(evField('Briefing', brief, 'wide'));
+    newCard.appendChild(f);
+    const btn = el('button', 'btn-neon', 'Criar projeto');
+    btn.addEventListener('click', async () => {
+      if (!WR.draft.name.trim()) { WR.status = '⚠️ falta o nome'; wrRender(); return; }
+      try {
+        const out = await wrApi('/create', WR.draft);
+        WR.projects = out.projects || WR.projects;
+        WR.open = out.project;
+        WR.draft = { name: '', kind: 'roteiro de vídeo', tone: '', audience: '', brief: '' };
+        WR.status = '✓ projeto criado — manda a primeira informação no chat';
+      } catch (e) { WR.status = '⚠️ ' + e.message; }
+      wrRender();
+    });
+    const row = el('div', 'row wrap ev-actions');
+    row.appendChild(btn);
+    row.appendChild(el('span', 'tiny dim', 'modelo: ' + esc(WR.model || '—')));
+    newCard.appendChild(row);
+    main.appendChild(newCard);
+
+    const listCard = el('div', 'card');
+    listCard.appendChild(el('h3', '', '📚 Projetos (' + WR.projects.length + ')'));
+    if (!WR.projects.length) {
+      listCard.appendChild(el('div', 'empty', 'Nenhum projeto ainda.'));
+    }
+    const box = el('div', 'list');
+    WR.projects.forEach((p) => {
+      const item = el('div', 'item ev-item');
+      const what = el('div', 'what');
+      what.appendChild(el('b', '', esc(p.name)));
+      what.appendChild(el('div', 'meta', esc((p.kind || '') +
+        ' · ' + (p.messages || 0) + ' mensagens · ' + (p.script_chars || 0) + ' chars de roteiro')));
+      item.appendChild(what);
+      item.appendChild(el('span', 'tiny dim', '›'));
+      item.addEventListener('click', async () => {
+        try {
+          const out = await wrApi('/' + p.id);
+          WR.open = out.project;
+          WR.status = '';
+        } catch (e) { WR.status = '⚠️ ' + e.message; }
+        wrRender();
+      });
+      box.appendChild(item);
+    });
+    listCard.appendChild(box);
+    main.appendChild(listCard);
+  }
+
+  function wrProject(main) {
+    const p = WR.open;
+    const card = el('div', 'card');
+    const top = el('div', 'row spread wrap');
+    top.appendChild(el('h3', '', '✍️ ' + esc(p.name)));
+    const close = el('button', 'btn-sm', 'fechar ×');
+    close.addEventListener('click', () => { WR.open = null; WR.status = ''; WR.editScript = false; wrRender(); });
+    top.appendChild(close);
+    card.appendChild(top);
+
+    const chips = el('div', 'row wrap ev-meta');
+    chips.appendChild(evChip(p.kind || 'projeto', 'neon'));
+    if (p.audience) chips.appendChild(evChip(p.audience, 'cyan'));
+    if (p.tone) chips.appendChild(evChip(p.tone, 'orchid'));
+    chips.appendChild(evChip((p.messages || []).length + ' mensagens', 'moss'));
+    card.appendChild(chips);
+
+    const grid = el('div', 'wr-grid');
+
+    // ------------------------------------------------------------- chat
+    const chatCol = el('div', 'wr-col');
+    chatCol.appendChild(el('div', 'field-label', 'conversa'));
+    const log = el('div', 'wr-log');
+    log.id = 'wrChat';
+    (p.messages || []).forEach((m) => {
+      const bubble = el('div', 'wr-msg ' + (m.role === 'user' ? 'me' : 'it'));
+      bubble.appendChild(el('div', 'wr-who', m.role === 'user' ? 'você' : 'roteirista'));
+      const body = el('div', 'wr-text');
+      body.textContent = m.content;
+      bubble.appendChild(body);
+      log.appendChild(bubble);
+    });
+    if (!(p.messages || []).length) {
+      log.appendChild(el('div', 'empty', 'Joga a primeira informação aqui: o que é, pra quem, referência, correção.'));
+    }
+    chatCol.appendChild(log);
+
+    const ta = document.createElement('textarea');
+    ta.className = 'ev-notes wr-input';
+    ta.rows = 3;
+    ta.value = WR.msg || '';
+    ta.placeholder = 'escreve aqui… (Ctrl+Enter envia)';
+    ta.addEventListener('input', () => { WR.msg = ta.value; });
+    const send = el('button', 'btn-neon', WR.busy ? 'escrevendo…' : 'Enviar');
+    send.disabled = !!WR.busy;
+    const doSend = async () => {
+      if (WR.busy) return;
+      const text = (ta.value || '').trim();
+      if (!text) return;
+      WR.busy = true;
+      WR.msg = '';
+      WR.status = '✍️ montando o roteiro…';
+      wrRender();
+      try {
+        const out = await wrApi('/chat', { id: p.id, message: text });
+        WR.open = out.project;
+        WR.projects = out.projects || WR.projects;
+        WR.status = '';
+      } catch (e) {
+        WR.msg = text;
+        WR.status = '⚠️ ' + e.message + ' (a mensagem não foi enviada)';
+      }
+      WR.busy = false;
+      wrRender();
+    };
+    send.addEventListener('click', doSend);
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSend(); }
+    });
+    const sendRow = el('div', 'row wrap ev-actions');
+    sendRow.appendChild(send);
+    sendRow.appendChild(el('span', 'tiny dim', 'o roteiro é reescrito inteiro a cada envio'));
+    chatCol.appendChild(ta);
+    chatCol.appendChild(sendRow);
+    grid.appendChild(chatCol);
+
+    // ----------------------------------------------------------- roteiro
+    const scriptCol = el('div', 'wr-col');
+    const sHead = el('div', 'row spread wrap');
+    sHead.appendChild(el('div', 'field-label', 'roteiro'));
+    const tools = el('div', 'row wrap');
+    const copy = el('button', 'btn-sm', 'copiar');
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(p.script || '');
+        WR.status = '✓ roteiro copiado';
+      } catch (e) { WR.status = '⚠️ não deu pra copiar'; }
+      wrRender();
+    });
+    const dl = el('button', 'btn-sm', 'baixar .md');
+    dl.addEventListener('click', () => {
+      const blob = new Blob([p.script || ''], { type: 'text/markdown;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = (p.id || 'roteiro') + '.md';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    });
+    const edit = el('button', 'btn-sm', WR.editScript ? 'ver' : 'editar');
+    edit.addEventListener('click', () => { WR.editScript = !WR.editScript; wrRender(); });
+    tools.appendChild(copy); tools.appendChild(dl); tools.appendChild(edit);
+    sHead.appendChild(tools);
+    scriptCol.appendChild(sHead);
+
+    if (WR.editScript) {
+      const ed = document.createElement('textarea');
+      ed.className = 'ev-notes wr-script-edit';
+      ed.rows = 18;
+      ed.value = p.script || '';
+      scriptCol.appendChild(ed);
+      const save = el('button', 'btn-neon', 'salvar roteiro');
+      save.addEventListener('click', async () => {
+        try {
+          const out = await wrApi('/update', { id: p.id, script: ed.value });
+          WR.open = out.project;
+          WR.projects = out.projects || WR.projects;
+          WR.status = '✓ roteiro salvo';
+          WR.editScript = false;
+        } catch (e) { WR.status = '⚠️ ' + e.message; }
+        wrRender();
+      });
+      scriptCol.appendChild(save);
+    } else if (p.script) {
+      const doc = el('div', 'md wr-doc');
+      doc.innerHTML = wMd(p.script);
+      scriptCol.appendChild(doc);
+    } else {
+      scriptCol.appendChild(el('div', 'empty', 'O roteiro aparece aqui conforme você manda informação.'));
+    }
+    grid.appendChild(scriptCol);
+    card.appendChild(grid);
+
+    const danger = el('div', 'row wrap ev-actions ev-danger');
+    const del = el('button', 'btn-sm danger', 'apagar projeto');
+    del.addEventListener('click', async () => {
+      if (!window.confirm('Apagar o projeto "' + p.name + '"?')) return;
+      try {
+        const out = await wrApi('/delete', { id: p.id });
+        WR.projects = out.projects || [];
+        WR.open = null;
+        WR.status = '✓ projeto apagado';
+      } catch (e) { WR.status = '⚠️ ' + e.message; }
+      wrRender();
+    });
+    danger.appendChild(del);
+    card.appendChild(danger);
+    main.appendChild(card);
+  }
+
   // --------------------------------------------------------------------- boot
   $('#tabs').addEventListener('click', (ev) => {
     const b = ev.target.closest('.tab');
@@ -1543,6 +1857,8 @@
     else { EV.loaded = false; EV.loading = false; }   // volta na aba = busca de novo
     if (TAB !== 'tabs') { SH.mounted = false; }
     else { SH.loaded = false; SH.loading = false; }
+    if (TAB !== 'roteiros') { WR.mounted = false; }
+    else if (!WR.open) { WR.loaded = false; WR.loading = false; }
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === b));
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });

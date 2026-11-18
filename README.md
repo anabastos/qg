@@ -63,6 +63,30 @@ para um app web. No Google Cloud Console, projeto do cliente `613334452704-…`:
 
 O primeiro login já grava o refresh token do Calendar.
 
+## Tabs e sheets (aba `tabs`)
+
+`sheets.py` · dados em `data/sheets/` (`index.json` + `pdfs/<id>.pdf`).
+
+- Item = **link** ou **PDF** (até 60 MB; valida o magic `%PDF`). PDF é servido por
+  `GET /api/sheets/pdf/<id>` (autenticado, `inline`).
+- Tags em três categorias: `instrumento` (violão, teclado, ukulele), `dificuldade`
+  (fácil, médio, difícil) e `outras` (livre). Tag nova digitada no formulário entra
+  sozinha em `outras`; dá pra criar/apagar em `/api/sheets/tag[/delete]`.
+- Filtro: **OU dentro da categoria, E entre categorias** (violão OU ukulele) E
+  (fácil). É client-side — `shMatches()` em `web/app.js`. Tem busca por texto também.
+
+## Roteiros (aba `roteiros`)
+
+`writer.py` · dados em `data/writer/<id>/project.json` (mensagens + `script`).
+
+- A conversa é a interface: cada mensagem vai pro modelo com o briefing, o roteiro
+  atual e as últimas 12 mensagens; o modelo devolve **JSON** `{resposta, roteiro}`
+  e o roteiro volta **inteiro reescrito** (não diff).
+- Modelo: DeepSeek (`writer_model` no `qg.config.json`, default `deepseek-chat`),
+  chave em `DEEPSEEK_API_KEY` (env ou `/opt/data/.env`).
+- Roteiro editável à mão na aba (`editar` → textarea → salvar), com copiar e
+  baixar `.md`. Apagar projeto manda pra `.trash-writer/` ao lado de `data/`.
+
 ## Operação
 
 | o quê | onde |
@@ -97,6 +121,10 @@ Logar sem Google (local): `curl -X POST localhost:8792/qg/auth/token -d '{"key":
 - **Eventos** — cadastro de rolê (título, data, hora, duração, local), mídia no
   NAS, parâmetros do post e publicação em `anabastos.me/dj` por PR, com caderno
   de brainstorm e referências musicais (Tidal, Spotify, YouTube, SoundCloud).
+- **Tabs** — tabs de violão, sheets de teclado e cifras de ukulele: link ou PDF
+  (no NAS), com filtro por tags.
+- **Roteiros** — content writer: projeto + conversa, e o roteiro em markdown vai
+  sendo reescrito a cada mensagem.
 - **Caixa** — e-mails das 3 contas (24 h) e WhatsApp (no vácuo + conversas).
 
 ## Eventos (aba `eventos`)

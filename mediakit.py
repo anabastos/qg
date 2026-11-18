@@ -43,7 +43,7 @@ from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MEDIAKIT_DIR = os.environ.get("QG_MEDIAKIT_DIR") or os.path.join(
-    os.path.dirname(HERE), "..", "..", "mediakit")
+    os.path.dirname(os.path.dirname(HERE)), "mediakit")
 MEDIAKIT_DIR = os.path.abspath(MEDIAKIT_DIR)
 TRASH_DIR = os.path.join(MEDIAKIT_DIR, ".trash")
 LIB_FILE = os.path.join(MEDIAKIT_DIR, "library.json")

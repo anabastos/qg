@@ -41,6 +41,7 @@ import auth  # noqa: E402
 import collector  # noqa: E402
 import events as events_mod  # noqa: E402
 import sheets as sheets_mod  # noqa: E402
+import writer as writer_mod  # noqa: E402
 import mediakit as mk_mod  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
@@ -292,6 +293,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/sheets":
             return self._json({"ok": True, **sheets_mod.list_all()})
 
+        if path == "/api/writer":
+            return self._json({"ok": True, "projects": writer_mod.list_all(),
+                               "kinds": writer_mod.KINDS,
+                               "model": (CFG.get("writer_model") or writer_mod.DEFAULT_MODEL)})
+
+        if path.startswith("/api/writer/"):
+            pid = path[len("/api/writer/"):].split("/")[0]
+            try:
+                return self._json({"ok": True, "project": writer_mod.get(pid)})
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 404)
+
         if path.startswith("/api/sheets/pdf/"):
             return self.sheet_pdf(path[len("/api/sheets/pdf/"):])
 
@@ -350,6 +363,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path.startswith("/api/sheets"):
             return self.sheets_post(path, body)
+
+        if path.startswith("/api/writer"):
+            return self.writer_post(path, body)
 
         if path.startswith("/api/mediakit"):
             return self.mk_post(path, body)
@@ -539,6 +555,33 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self._json({"ok": False, "error": str(exc)}, 400)
         return self._json({"ok": False, "error": "rota de tabs desconhecida"}, 404)
+
+    # ----------------------------------------------------------------- writer
+    def writer_post(self, path: str, body: dict) -> None:
+        pid = str(body.get("id") or "")
+        try:
+            if path == "/api/writer/create":
+                project = writer_mod.create(body)
+                return self._json({"ok": True, "project": project,
+                                   "projects": writer_mod.list_all()})
+            if path == "/api/writer/update":
+                project = writer_mod.update(pid, body)
+                return self._json({"ok": True, "project": project,
+                                   "projects": writer_mod.list_all()})
+            if path == "/api/writer/delete":
+                writer_mod.delete(pid)
+                return self._json({"ok": True, "projects": writer_mod.list_all()})
+            if path == "/api/writer/chat":
+                project = writer_mod.chat(pid, body.get("message") or "")
+                log(f"writer {pid}: +1 mensagem ({len(project.get('script') or '')} chars de roteiro)")
+                return self._json({"ok": True, "project": project,
+                                   "projects": writer_mod.list_all(),
+                                   "usage": project.get("last_usage") or {}})
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 502)
+        return self._json({"ok": False, "error": "rota do writer desconhecida"}, 404)
 
     # ------------------------------------------------------------------ static
     def serve_static(self, rel: str) -> None:
