@@ -42,7 +42,9 @@ da fase destacadas; e **só os sintomas que você registrou na fase atual**.
 ![Aba Ciclo](docs/screenshots/ciclo.webp)
 
 ### Tarefas
-O `ana-todo.md` com marcar/desmarcar — o mesmo arquivo que o Hermes usa.
+O `ana-todo.md` com marcar/desmarcar — o mesmo arquivo que o Hermes usa. Os títulos
+`##` do arquivo viram **seções** na tela (Hoje, Semana…); itens sem seção caem em
+"outras". Marcar aqui já tira o item do lembrete do Hermes, que lê o mesmo arquivo.
 
 ![Aba Tarefas](docs/screenshots/tarefas.webp)
 

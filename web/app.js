@@ -314,7 +314,11 @@
     if (!open.length) tcard.appendChild(el('div', 'empty', 'Tudo em ordem.'));
     else {
       const l = el('div', 'list');
-      for (const t of open) l.appendChild(todoRow(t, true));
+      for (const t of open) {
+        const row = todoRow(t, true);
+        if (t.section) row.appendChild(el('span', 'todo-sec', esc(t.section)));
+        l.appendChild(row);
+      }
       tcard.appendChild(l);
     }
     mid.appendChild(tcard);
@@ -671,15 +675,36 @@
 
   function renderTarefas(main) {
     const todo = STATE.todos || {};
-    const open = (todo.items || []).filter((t) => !t.done);
-    const done = (todo.items || []).filter((t) => t.done);
+    const all = todo.items || [];
+    const open = all.filter((t) => !t.done);
+    const done = all.filter((t) => t.done);
     const card = el('div', 'card');
     card.innerHTML = `<h2>${open.length} abertas · ${done.length} feitas</h2>`;
     if (!open.length) card.appendChild(el('div', 'empty', 'Nada pendente. 🎉'));
     else {
-      const l = el('div', 'list');
-      for (const t of open) l.appendChild(todoRow(t, true));
-      card.appendChild(l);
+      const groups = new Map();
+      for (const t of open) {
+        const k = t.section || '';
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(t);
+      }
+      const order = (todo.sections || []).filter((s) => groups.has(s));
+      if (groups.has('')) order.push('');
+      if (order.length <= 1) {
+        const l = el('div', 'list');
+        for (const t of open) l.appendChild(todoRow(t, true));
+        card.appendChild(l);
+      } else {
+        for (const sec of order) {
+          const list = groups.get(sec) || [];
+          const head = el('div', 'sec-head', sec ? esc(sec) : 'outras');
+          head.appendChild(el('span', 'sec-count', String(list.length)));
+          card.appendChild(head);
+          const l = el('div', 'list');
+          for (const t of list) l.appendChild(todoRow(t, true));
+          card.appendChild(l);
+        }
+      }
     }
     main.appendChild(card);
 

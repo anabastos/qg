@@ -537,12 +537,20 @@ def build_todos() -> dict:
     import hashlib
 
     items = []
+    sections = []
+    current = ""
     try:
         with open(TODO_FILE, encoding="utf-8") as fh:
             lines = fh.read().splitlines()
     except FileNotFoundError:
-        return {"ok": False, "items": [], "open": 0, "done": 0}
+        return {"ok": False, "items": [], "sections": [], "open": 0, "done": 0}
     for line in lines:
+        head = re.match(r"^##\s+(?P<name>.+?)\s*$", line)
+        if head:
+            current = head.group("name").strip()
+            if current not in sections:
+                sections.append(current)
+            continue
         m = TODO_RE.match(line)
         if not m:
             continue
@@ -551,10 +559,11 @@ def build_todos() -> dict:
         done = m.group("mark").lower() == "x"
         items.append({
             "id": hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10],
-            "text": text, "done": done, "raw": raw,
+            "text": text, "done": done, "raw": raw, "section": current,
         })
     open_n = sum(1 for i in items if not i["done"])
-    return {"ok": True, "items": items, "open": open_n, "done": len(items) - open_n}
+    return {"ok": True, "items": items, "sections": sections,
+            "open": open_n, "done": len(items) - open_n}
 
 
 # ------------------------------------------------------------------- e-mails
