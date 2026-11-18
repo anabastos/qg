@@ -1152,10 +1152,12 @@ document.getElementById('f').addEventListener('submit', async (ev) => {{
                                    "auth": wh_mod.login_state()})
             if path == "/api/whering/create":
                 fields = body.get("fields") or {}
-                if not isinstance(fields, dict) or not fields:
-                    return self._json({"ok": False, "error": "sem campos da peça"}, 400)
-                item = wh_mod.create_piece(fields)
-                log(f"whering: peça criada (resposta: {str(item)[:120]})")
+                if not isinstance(fields, dict):
+                    fields = {}
+                item = wh_mod.create_piece(str(body.get("data") or ""),
+                                           str(body.get("filename") or ""), fields)
+                log(f"whering: peça criada {item.get('id')}")
+                wh_mod.sync_soon()
                 return self._json({"ok": True, "whering": item})
         except PermissionError as exc:
             return self._json({"ok": False, "error": str(exc), "needs_login": True}, 401)

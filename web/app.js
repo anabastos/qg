@@ -2944,8 +2944,8 @@
   const WH = { data: null, loaded: false, loading: false, mounted: false,
     q: '', cat: '', cor: '', fav: false, unused: false, open: null, busy: '',
     status: '', statusOk: true, formOpen: false,
-    loginEmail: '', loginPass: '', loginBusy: false,
-    form: { cat: '', cores: '', tags: '', marca: '' } };
+    loginEmail: '', loginPass: '', loginBusy: false, file: null,
+    form: { marca: '', preco: '', ocasiao: '', notas: '' } };
 
   async function whLoad() {
     const res = await fetch(API + '/whering', { headers: { Accept: 'application/json' } });
@@ -3151,67 +3151,98 @@
     return card;
   }
 
-  function whAddCard() {
-    const d = WH.data || {};
-    const auth = d.auth || {};
-    const card = el('div', 'card');
-    card.appendChild(el('h3', '', '➕ adicionar peça'));
-    if (!auth.connected) {
-      card.appendChild(el('div', 'empty',
-        'Pra adicionar ou apagar de verdade na conta, entre na Whering aqui em cima.'));
-      return card;
+  const WH_OCASIOES = ['casual', 'dating', 'nightout', 'sport', 'semi-formal', 'formal', 'home-lounge'];
+
+  async function whCreate() {
+    if (!WH.file) {
+      WH.status = '⚠️ escolha a foto da peça'; WH.statusOk = false; whRender(); return;
     }
-    card.appendChild(el('div', 'small muted',
-      'A Whering ainda não aceita peça nova por aqui enquanto eu não descobrir o envio da foto — ' +
-      'o formulário fica salvo e te aviso quando funcionar.'));
-    const form = el('div', 'ev-form wh-form');
-    const mk = (label, key, ph, wide) => {
-      const f = el('label', 'field' + (wide ? ' wide' : ''));
-      f.innerHTML = `<span class="field-label">${esc(label)}</span>`;
-      const inp = el('input');
-      inp.type = 'text'; inp.placeholder = ph || '';
-      inp.value = WH.form[key] || '';
-      inp.addEventListener('input', () => { WH.form[key] = inp.value; });
-      f.appendChild(inp);
-      return f;
-    };
-    form.appendChild(mk('categoria', 'cat', 'ex.: mini-skirt'));
-    form.appendChild(mk('cores', 'cores', 'ex.: black, silver'));
-    form.appendChild(mk('tags', 'tags', 'ex.: nightout, leather'));
-    form.appendChild(mk('marca', 'marca', 'opcional'));
-    card.appendChild(form);
-    const row = el('div', 'row wrap ev-actions');
-    const go = el('button', 'btn-neon', WH.busy === 'add' ? 'enviando…' : 'criar na Whering');
-    go.disabled = !!WH.busy;
-    go.addEventListener('click', async () => {
-      if (WH.busy) return;
+    WH.busy = 'add'; WH.status = ''; whRender();
+    try {
+      const b64 = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || '').split(',')[1] || '');
+        fr.onerror = reject;
+        fr.readAsDataURL(WH.file);
+      });
+      const KEYMAP = { marca: 'brand', preco: 'price', ocasiao: 'piece_occasion', notas: 'comments' };
       const fields = {};
       Object.keys(WH.form).forEach((k) => {
         const v = (WH.form[k] || '').trim();
-        if (!v) return;
-        fields[k === 'cores' || k === 'tags' ? k : k] = (k === 'cores' || k === 'tags')
-          ? v.split(',').map((s) => s.trim()).filter(Boolean) : v;
+        if (v) fields[KEYMAP[k] || k] = v;
       });
-      if (!Object.keys(fields).length) { WH.status = '⚠️ preencha ao menos a categoria'; WH.statusOk = false; whRender(); return; }
-      WH.busy = 'add';
-      try {
-        const out = await whPost('/create', { fields });
-        WH.status = '✓ criada: ' + JSON.stringify(out.whering).slice(0, 180);
-        WH.statusOk = true;
-        whLoad().catch(() => {});
-      } catch (e) {
-        WH.status = '⚠️ ' + e.message; WH.statusOk = false;
-      }
-      WH.busy = '';
-      whRender();
-    });
+      const out = await whPost('/create', { filename: WH.file.name, data: b64, fields });
+      WH.status = '✓ peça criada na Whering (' + out.whering.id + '). O Whering tira o fundo e ' +
+        'classifica em ~1 min — ela aparece sozinha no grid.';
+      WH.statusOk = true;
+      WH.file = null;
+      WH.form = { marca: '', preco: '', ocasiao: '', notas: '' };
+      setTimeout(() => { WH.loaded = false; whRender(); }, 70000);
+    } catch (e) {
+      WH.status = '⚠️ ' + e.message; WH.statusOk = false;
+    }
+    WH.busy = '';
+    WH.loaded = false;
+    whRender();
+  }
+
+  function whAddCard() {
+    const auth = (WH.data || {}).auth || {};
+    const card = el('div', 'card');
+    card.appendChild(el('h3', '', '➕ adicionar peça'));
+    if (!auth.connected) {
+      card.appendChild(el('div', 'empty', 'Pra adicionar ou apagar de verdade na conta, entre na Whering aqui em cima.'));
+      return card;
+    }
+    card.appendChild(el('div', 'small muted',
+      'Manda a foto e pronto: o Whering tira o fundo e classifica sozinho. ' +
+      'Os campos abaixo são opcionais (marca, preço, ocasião, notas).'));
+    const form = el('div', 'ev-form wh-form');
+
+    const fileField = el('label', 'field wide');
+    fileField.innerHTML = '<span class="field-label">foto da peça</span>';
+    const inp = el('input');
+    inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp';
+    inp.addEventListener('change', () => { WH.file = (inp.files || [])[0] || null; });
+    fileField.appendChild(inp);
+    form.appendChild(fileField);
+
+    const textField = (label, key, ph) => {
+      const f = el('label', 'field');
+      f.innerHTML = '<span class="field-label">' + esc(label) + '</span>';
+      const i2 = el('input');
+      i2.type = 'text'; i2.placeholder = ph || ''; i2.value = WH.form[key] || '';
+      i2.addEventListener('input', () => { WH.form[key] = i2.value; });
+      f.appendChild(i2);
+      return f;
+    };
+    form.appendChild(textField('marca', 'marca', 'ex.: Zara'));
+    form.appendChild(textField('preço (R$)', 'preco', 'ex.: 120'));
+
+    const selField = el('label', 'field');
+    selField.innerHTML = '<span class="field-label">ocasião</span>';
+    const sel = el('select', 'wh-select');
+    sel.innerHTML = '<option value="">—</option>' + WH_OCASIOES.map((o) =>
+      '<option value="' + o + '"' + (WH.form.ocasiao === o ? ' selected' : '') + '>' + o + '</option>').join('');
+    sel.addEventListener('change', () => { WH.form.ocasiao = sel.value; });
+    selField.appendChild(sel);
+    form.appendChild(selField);
+
+    const notes = el('label', 'field wide');
+    notes.innerHTML = '<span class="field-label">notas</span>';
+    const ta = el('textarea');
+    ta.rows = 2; ta.value = WH.form.notas || '';
+    ta.addEventListener('input', () => { WH.form.notas = ta.value; });
+    notes.appendChild(ta);
+    form.appendChild(notes);
+    card.appendChild(form);
+
+    const row = el('div', 'row wrap ev-actions');
+    const go = el('button', 'btn-neon', WH.busy === 'add' ? 'enviando…' : 'adicionar na Whering');
+    go.disabled = !!WH.busy;
+    go.addEventListener('click', whCreate);
     row.appendChild(go);
-    const cancel = el('button', 'btn-sm', 'limpar');
-    cancel.addEventListener('click', () => {
-      WH.form = { cat: '', cores: '', tags: '', marca: '' };
-      whRender();
-    });
-    row.appendChild(cancel);
+    row.appendChild(el('span', 'tiny dim', 'a foto vai pro armazenamento da Whering, não fica no QG'));
     card.appendChild(row);
     return card;
   }

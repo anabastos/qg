@@ -87,8 +87,8 @@ categoria/cor, favoritas e "nunca usadas". A lista vem do sync local
 (`/opt/data/wardrobe/anapbastos`, gerado pelo `whering_sync.py`); o botão
 **↻ sincronizar** roda o sync de novo.
 
-Para **apagar** (e, quando o formato de criação estiver descoberto, **adicionar**)
-a peça na conta de verdade é preciso entrar na Whering, dentro da aba: a Whering
+Para **adicionar** e **apagar** de verdade na conta é preciso entrar na Whering,
+dentro da aba: a Whering
 **não tem login com Google** (o app deles é e-mail + senha no Firebase), então o
 formulário faz o `signInWithPassword` **direto do navegador** pro Firebase deles —
 a senha nunca passa pelo servidor do QG. O navegador manda só o `refreshToken`,
@@ -251,8 +251,15 @@ thumbs/        webp 1400px (PIL) e poster de vídeo (ffmpeg)
   O `id_token` (1 h) é renovado por `securetoken.googleapis.com`; a chave web do
   projeto vai no payload (`fb_key`) porque é pública (está no JS do site deles).
   O CSP do app precisa de `connect-src https://identitytoolkit.googleapis.com`.
-- **Escrita** — `DELETE /api/whering/delete` e `POST /api/whering/create` (este
-  ainda em descoberta).
+- **Adicionar** — `POST /api/whering/create` com `{filename, data (base64), fields}`:
+  sobe a foto pro Firebase Storage deles (`piece_images/qg-<uuid>.<ext>`, a mesma
+  pasta do app) e faz `POST /piece` **só com `image_url`** — o Whering tira o fundo
+  e classifica sozinho (`tax`, cores, atributos em ~15 s). Marca, preço, ocasião e
+  notas vão por `PATCH /piece/<id>` (a API ignora `piece_category`; o tipo quem
+  decide é a classificação deles). Depois do create o servidor dispara um sync em
+  segundo plano, então a peça aparece no grid sozinha.
+- **Apagar** — `DELETE /piece/<id>` + remoção do espelho local (senão a peça volta
+  no próximo load). Testado ponta a ponta: criar → conferir `bg_removed` → apagar.
 - Ao apagar, a peça sai também do espelho local (senão ela voltaria no próximo
   `/api/whering`); a confirmação é um `confirm()` no card de detalhe.
 

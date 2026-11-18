@@ -21,10 +21,12 @@ import base64
 import json
 import os
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 DIR = os.environ.get("QG_WARDROBE_DIR", "/opt/data/wardrobe/anapbastos")
 TOKEN_FILE = os.environ.get("QG_WHERING_TOKEN", "/opt/data/secrets/whering-token.json")
@@ -38,6 +40,9 @@ API = "https://api.whering.co.uk/app/v1"
 DEFAULT_FB_KEY = "AIzaSyB-q8zrBPXb75HgvzD5brgH84Qj0TvvMsg"
 FB_KEY = os.environ.get("QG_WHERING_FB_KEY") or DEFAULT_FB_KEY
 IDP_URL = "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp"
+UPLOAD_URL = "https://firebasestorage.googleapis.com/v0/b/whering.appspot.com/o"
+DOWNLOAD_BASE = "https://storage.googleapis.com/download/storage/v1/b/whering.appspot.com/o/"
+MAX_IMAGE_BYTES = 14 * 1024 * 1024
 REFRESH_URL = "https://securetoken.googleapis.com/v1/token"
 
 CACHE_DIR = os.path.join(DIR, "cache")
@@ -345,17 +350,85 @@ def delete_piece(pid: str) -> dict:
     return {"deleted": pid, "whering": out}
 
 
-def create_piece(fields: dict) -> dict:
-    """Cria peça na Whering.
+CAMPO_EXTRA = ("brand", "price", "comments", "piece_occasion", "piece_style",
+               "size", "season", "occasions")
 
-    O endpoint de criação não está no JS público (o app carrega ele só na tela de
-    adicionar peça), então isso aqui é sonda: manda o corpo mais provável e devolve
-    o erro cru da API pra ajustar o formato. Quando o formato certo aparecer, é
-    aqui que ele fica cravado.
+
+def _image_magic(data: bytes) -> tuple[str, str]:
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png", "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg", "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp", "image/webp"
+    raise ValueError("a foto precisa ser PNG, JPG ou WEBP")
+
+
+def _upload_image(data: bytes) -> str:
+    """Sobe a foto pro Firebase Storage da Whering (mesmo bucket que o app usa)."""
+    ext, ctype = _image_magic(data)
+    name = "piece_images/qg-%s%s" % (uuid.uuid4().hex[:12], ext)
+    req = urllib.request.Request(UPLOAD_URL + "?name=" + urllib.parse.quote(name, safe=""),
+                                 data=data, method="POST", headers={
+                                     "Authorization": "Bearer " + id_token(),
+                                     "Content-Type": ctype,
+                                 })
+    try:
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            json.loads(resp.read().decode("utf-8", "replace") or "{}")
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"upload da foto falhou (HTTP {exc.code}): "
+                           f"{exc.read().decode('utf-8', 'replace')[:200]}") from exc
+    return DOWNLOAD_BASE + urllib.parse.quote(name, safe="") + "?alt=media"
+
+
+def create_piece(image_b64: str, filename: str = "", fields: dict | None = None) -> dict:
+    """Cria a peça: sobe a foto, POST /piece com a imagem e PATCH nos extras.
+
+    O Whering tira o fundo e classifica sozinho (tax, cores, atributos, ocasião) —
+    o corpo do POST é só `image_url`; o resto vai por PATCH logo depois. Testado
+    em 18/11 com peça de verdade criada e apagada na sequência.
     """
-    body = {k: v for k, v in fields.items() if v not in (None, "", [])}
-    body.setdefault("userId", UID)
-    return api("POST", "/piece", body)
+    if not image_b64:
+        raise ValueError("manda a foto da peça")
+    if "," in image_b64 and image_b64.strip().startswith("data:"):
+        image_b64 = image_b64.split(",", 1)[1]
+    try:
+        data = base64.b64decode(image_b64, validate=False)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("foto em base64 inválida") from exc
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ValueError("foto grande demais (máx. 14 MB)")
+    url = _upload_image(data)
+    peca = api("POST", "/piece", {"image_url": url})
+
+    extras = {}
+    for k, v in (fields or {}).items():
+        if k in CAMPO_EXTRA and v not in (None, "", []):
+            if k == "price":
+                try:
+                    v = float(str(v).replace(",", "."))
+                except ValueError:
+                    continue
+            extras[k] = v
+    if extras:
+        try:
+            peca = api("PATCH", "/piece/" + peca["id"], extras)
+        except RuntimeError:
+            pass        # a peça existe; os extras são opcionais
+    return {"id": peca.get("id", ""), "image_url": peca.get("image_url", url),
+            "extras": extras, "filename": filename}
+
+
+def sync_soon(delay: int = 20) -> None:
+    """Roda o sync em segundo plano — o Whering tira o fundo/classifica em ~15 s."""
+    def run() -> None:
+        time.sleep(delay)
+        try:
+            sync()
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=run, daemon=True).start()
 
 
 # ------------------------------------------------------------------------ sync
