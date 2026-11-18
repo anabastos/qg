@@ -78,10 +78,10 @@
     const start = ov.period_start;
     const perdEnd = new Date(new Date(start + 'T12:00:00-03:00').getTime() + (ov.period_days - 1) * 86400000)
       .toISOString().slice(0, 10);
-    if (dateIso >= start && dateIso <= perdEnd) return { cls: 'rose', label: '🩸 menstruação prevista' };
-    if (dateIso === ov.ovulation) return { cls: 'violet', label: '🥚 ovulação prevista' };
-    if (dateIso >= ov.fertile_from && dateIso <= ov.fertile_to) return { cls: 'moss', label: '🌱 janela fértil' };
-    if (dateIso >= ov.pms_from && dateIso <= ov.pms_to) return { cls: 'amber', label: '🌙 TPM' };
+    if (dateIso >= start && dateIso <= perdEnd) return { cls: 'pink', label: '🩸 menstruação prevista' };
+    if (dateIso === ov.ovulation) return { cls: 'cyan', label: '🥚 ovulação prevista' };
+    if (dateIso >= ov.fertile_from && dateIso <= ov.fertile_to) return { cls: 'neon', label: '🌱 janela fértil' };
+    if (dateIso >= ov.pms_from && dateIso <= ov.pms_to) return { cls: 'orchid', label: '🌙 TPM' };
     return null;
   }
 
@@ -150,7 +150,7 @@
     const heroTop = el('div', 'row spread wrap');
     heroTop.appendChild(el('div', '', `<div class="small dim">${esc(STATE.greeting)}</div>
       <div style="font-size:20px;font-weight:600;margin-top:2px">${esc(STATE.date_label)}</div>`));
-    heroTop.appendChild(el('div', 'chip amber', ast.moon ? `${ast.moon.emoji} ${ast.moon.name} · ${ast.moon.illum}%` : 'lua —'));
+    heroTop.appendChild(el('div', 'chip neon', ast.moon ? `${ast.moon.emoji} ${ast.moon.name} · ${ast.moon.illum}%` : 'lua —'));
     hero.appendChild(heroTop);
 
     if (w.ok) {
@@ -201,7 +201,7 @@
           </div>
           ${r ? `<div style="text-align:right">
             <div class="tiny dim">sair às</div>
-            <div style="font-size:26px;font-weight:600;color:var(--amber)">${hm(r.leave_at)}</div>
+            <div style="font-size:26px;font-weight:600;color:var(--neon)">${hm(r.leave_at)}</div>
             <div class="tiny dim">${esc(r.icon)} ${esc(r.label)} ~${r.minutes}min${r.has_traffic ? ' · trânsito' : ''}</div>
           </div>` : ''}
         </div>
@@ -243,10 +243,10 @@
           <div style="font-size:17px;font-weight:600">${cy.phase_emoji} ${esc(cy.phase_label)}</div>
           <div class="small muted">dia ${cy.day} de ~${cy.cycle_len}</div>
           <div class="small" style="margin-top:6px">${cy.days_to_period >= 0
-            ? `próxima menstruação <b>${esc(cy.next_period_label)}</b> · ${relDays(cy.days_to_period)}`
+            ? `próxima menstruação <b style="color:var(--pink)">${esc(cy.next_period_label)}</b> · ${relDays(cy.days_to_period)}`
             : `menstruação atrasada ${Math.abs(cy.days_to_period)} dia(s)`}</div>
-          ${cy.pms.active ? '<div class="chip amber" style="margin-top:8px">🌙 janela de TPM ativa</div>' : ''}
-          ${cy.fertile.active ? '<div class="chip moss" style="margin-top:8px">🌱 janela fértil</div>' : ''}
+          ${cy.pms.active ? '<div class="chip orchid" style="margin-top:8px">🌙 janela de TPM ativa</div>' : ''}
+          ${cy.fertile.active ? '<div class="chip neon" style="margin-top:8px">🌱 janela fértil</div>' : ''}
         </div>`));
     } else {
       cyCard.appendChild(el('div', 'empty', 'sem dados de ciclo'));
@@ -295,7 +295,7 @@
     c.style.marginTop = '12px';
     c.innerHTML = `<div class="row spread wrap">
       <div class="small muted">📅 A agenda precisa do Google conectado.</div>
-      <a class="chip amber" href="${BASE}/auth/google">entrar com Google →</a>
+      <a class="chip neon" href="${BASE}/auth/google">entrar com Google →</a>
     </div>`;
     return c;
   }
@@ -327,9 +327,9 @@
     }
     const legend = el('div', 'row wrap');
     legend.style.marginBottom = '12px';
-    legend.innerHTML = `<span class="chip rose">🩸 menstruação prevista</span>
-      <span class="chip moss">🌱 janela fértil</span><span class="chip violet">🥚 ovulação</span>
-      <span class="chip amber">🌙 TPM</span>`;
+    legend.innerHTML = `<span class="chip pink">🩸 menstruação prevista</span>
+      <span class="chip neon">🌱 janela fértil</span><span class="chip cyan">🥚 ovulação</span>
+      <span class="chip orchid">🌙 TPM</span>`;
     main.appendChild(legend);
 
     for (const d of days) {
@@ -340,7 +340,7 @@
       card.innerHTML = `<div class="day-head">
         <span class="dow">${esc(DOW[new Date(d.date + 'T12:00:00-03:00').getDay()])}</span>
         <span class="dm">${esc(d.dm)}</span>
-        ${d.is_today ? '<span class="chip amber">hoje</span>' : ''}
+        ${d.is_today ? '<span class="chip neon">hoje</span>' : ''}
         ${moon ? `<span class="chip">${moon.emoji} ${esc(moon.name)}</span>` : ''}
         ${mark ? `<span class="chip ${mark.cls}">${esc(mark.label)}</span>` : ''}
         <span class="count">${d.events.length ? d.events.length + ' ev.' : 'livre'}</span>
@@ -361,8 +361,9 @@
     const r = (size - 16) / 2;
     const c = 2 * Math.PI * r;
     const pct = Math.max(0, Math.min(1, day / Math.max(total, 1)));
-    const color = { menstrual: 'var(--rose)', folicular: 'var(--moss)',
-      'ovulatória': 'var(--violet)', 'lútea': 'var(--amber)' }[(STATE.cycle || {}).phase] || 'var(--amber)';
+    const color = { menstrual: 'var(--pink)', folicular: 'var(--neon)',
+      'ovulatória': 'var(--cyan)', 'lútea': 'var(--orchid)' }[(STATE.cycle || {}).phase]
+      || 'var(--neon)';
     return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
       <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#262c35" stroke-width="8"/>
       <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="8"
@@ -384,9 +385,9 @@
         <div style="font-size:22px;font-weight:600">${cy.phase_emoji} ${esc(cy.phase_label)}</div>
         <div class="small muted" style="margin-top:4px">dia ${cy.day} do ciclo · começou ${esc(dayOf(cy.cycle_start))}</div>
         <div class="row wrap" style="margin-top:10px">
-          ${cy.pms.active ? '<span class="chip amber">🌙 TPM ativa</span>' : ''}
-          ${cy.fertile.active ? '<span class="chip moss">🌱 fértil</span>' : ''}
-          ${cy.overdue ? `<span class="chip rose">atrasada ${cy.overdue}d</span>` : ''}
+          ${cy.pms.active ? '<span class="chip orchid">🌙 TPM ativa</span>' : ''}
+          ${cy.fertile.active ? '<span class="chip neon">🌱 fértil</span>' : ''}
+          ${cy.overdue ? `<span class="chip pink">atrasada ${cy.overdue}d</span>` : ''}
           <span class="chip">ciclo ~${cy.cycle_len}d · fluxo ~${cy.period_len}d</span>
         </div>
       </div>
@@ -396,16 +397,16 @@
     const facts = el('div', 'grid three');
     facts.style.marginTop = '12px';
     facts.innerHTML = `
-      <div class="fact"><div class="k">próxima menstruação</div>
+      <div class="fact pink"><div class="k">próxima menstruação</div>
         <div class="v">${esc(cy.next_period_label)}</div>
         <div class="s">${relDays(cy.days_to_period)}</div></div>
-      <div class="fact"><div class="k">janela fértil</div>
+      <div class="fact neon"><div class="k">janela fértil</div>
         <div class="v">${esc(cy.fertile.from_label)} – ${esc(cy.fertile.to_label)}</div>
         <div class="s">${cy.fertile.active ? 'ativa' : (cy.days_since_ovulation > 0 ? `fechada · ${cy.days_since_ovulation}d após ovulação` : 'à frente')}</div></div>
       <div class="fact"><div class="k">ovulação estimada</div>
         <div class="v">${esc(cy.ovulation_label)}</div>
         <div class="s">dia ${cy.ovulation_day} · ±3–4 dias</div></div>
-      <div class="fact"><div class="k">janela de TPM</div>
+      <div class="fact orchid"><div class="k">janela de TPM</div>
         <div class="v">${esc(cy.pms.from_label)} – ${esc(cy.pms.to_label)}</div>
         <div class="s">${cy.pms.active ? 'ativa agora' : 'fechada'}</div></div>
       <div class="fact"><div class="k">ciclos registrados</div>
@@ -560,7 +561,7 @@
       const mail = STATE.email || {};
       const card = el('div', 'card');
       const accs = (mail.accounts || []).map((a) =>
-        `<span class="chip ${a.priority ? 'amber' : ''}">${esc(a.name)} ${a.ok ? a.count : '—'}${a.unread ? ` · ${a.unread} novos` : ''}</span>`).join(' ');
+        `<span class="chip ${a.priority ? 'neon' : ''}">${esc(a.name)} ${a.ok ? a.count : '—'}${a.unread ? ` · ${a.unread} novos` : ''}</span>`).join(' ');
       card.innerHTML = `<h2>${mail.total || 0} e-mails · últimas ${mail.hours || 24}h</h2><div class="row wrap" style="margin-bottom:14px">${accs}</div>`;
       const items = mail.items || [];
       const shown = MAIL_ALL ? items : items.slice(0, 18);
