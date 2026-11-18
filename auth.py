@@ -41,7 +41,8 @@ USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 # A tela de consentimento do projeto já tem esses dois escopos.
 SCOPES = ("openid email profile "
           "https://www.googleapis.com/auth/calendar.readonly "
-          "https://www.googleapis.com/auth/calendar.events")
+          "https://www.googleapis.com/auth/calendar.events "
+          "https://www.googleapis.com/auth/drive.readonly")
 
 
 # --------------------------------------------------------------------- config
