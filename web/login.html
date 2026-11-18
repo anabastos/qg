@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0c0e11">
+<meta name="robots" content="noindex, nofollow">
+<title>QG · entrar</title>
+<link rel="stylesheet" href="{{BASE}}/static/style.css">
+<link rel="stylesheet" href="{{BASE}}/static/login.css">
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login">
+    <h1>Q<span>G</span></h1>
+    <div class="tag">Quartel General · privado</div>
+    <div class="card">
+      {{GOOGLE_BLOCK}}
+      <div class="or">ou</div>
+      <form id="keyForm">
+        <input type="password" id="key" placeholder="chave de acesso" autocomplete="current-password">
+        <button class="btn btn-submit" type="submit">Entrar com a chave</button>
+        <div class="err" id="err" hidden></div>
+      </form>
+    </div>
+    <div class="footer">Só o e-mail autorizado entra. Sessão de 30 dias neste navegador.</div>
+  </div>
+</div>
+<script src="{{BASE}}/static/login.js"></script>
+</body>
+</html>

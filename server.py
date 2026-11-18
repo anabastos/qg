@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""QG — servidor do app (stdlib puro).
+
+Sobe em 127.0.0.1:8792 e o túnel Cloudflare entrega
+https://app.portellolabs.co/qg → aqui (regra `^/qg` no config.yml).
+
+Rotas (todas sob base_path):
+  GET  /                  app (exige sessão; sem sessão → /login)
+  GET  /login             tela de login (Google + chave de acesso)
+  GET  /auth/google       começa o OAuth
+  GET  /auth/callback     volta do Google, valida e-mail e cria sessão
+  POST /auth/token        login pela chave de acesso (plano B)
+  POST /logout            limpa o cookie
+  GET  /api/state         snapshot JSON (dados do app)
+  POST /api/refresh       recompila o snapshot agora
+  POST /api/todo/toggle   marca/desmarca item do todo
+  GET  /api/health        ok/versão (sem auth, só pra watchdog)
+  GET  /static/*          css/js
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import mimetypes
+import os
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import auth  # noqa: E402
+import collector  # noqa: E402
+
+WEB = os.path.join(HERE, "web")
+BRT = timezone(timedelta(hours=-3))
+COOKIE = "qg_sid"
+
+CFG = auth.load_config()
+BASE = auth.base_path(CFG)
+PORT = int(os.environ.get("QG_PORT", CFG.get("port", 8792)))
+HOST = os.environ.get("QG_HOST", CFG.get("host", "127.0.0.1"))
+TTL_MIN = int(CFG.get("snapshot_ttl_minutes", 15))
+
+_refresh_lock = threading.Lock()
+_refreshing = {"running": False, "started": 0, "error": ""}
+_login_attempts: dict[str, list[float]] = {}
+_attempt_lock = threading.Lock()
+
+
+# --------------------------------------------------------------------- helpers
+def now_brt() -> datetime:
+    return datetime.now(BRT)
+
+
+def log(msg: str) -> None:
+    print(f"[{now_brt():%d/%m %H:%M:%S}] {msg}", flush=True)
+
+
+def snapshot_age_min() -> float:
+    try:
+        mtime = os.path.getmtime(collector.SNAPSHOT)
+        return (time.time() - mtime) / 60
+    except OSError:
+        return 1e9
+
+
+def start_refresh(reason: str) -> None:
+    """Compila o snapshot em background (um por vez)."""
+    if _refresh_lock.locked():
+        return
+    def run() -> None:
+        if not _refresh_lock.acquire(blocking=False):
+            return
+        _refreshing.update({"running": True, "started": time.time(), "error": ""})
+        try:
+            snap = collector.refresh()
+            log(f"snapshot ok ({reason}) em {snap.get('build_seconds')}s · {len(snap.get('errors') or [])} erro(s)")
+        except Exception as exc:  # noqa: BLE001
+            _refreshing["error"] = f"{type(exc).__name__}: {exc}"
+            log(f"snapshot FALHOU ({reason}): {exc}")
+        finally:
+            _refreshing["running"] = False
+            _refresh_lock.release()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def maybe_refresh() -> None:
+    if snapshot_age_min() > TTL_MIN:
+        start_refresh("ttl")
+
+
+def rate_limited(ip: str, limit: int = 8, window: int = 600) -> bool:
+    now = time.time()
+    with _attempt_lock:
+        hits = [t for t in _login_attempts.get(ip, []) if now - t < window]
+        _login_attempts[ip] = hits + [now]
+        return len(hits) >= limit
+
+
+def esc(txt: str) -> str:
+    return (str(txt).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
+
+
+# ---------------------------------------------------------------------- handler
+class Handler(BaseHTTPRequestHandler):
+    server_version = "QG/1.0"
+    protocol_version = "HTTP/1.1"
+
+    # ---------------------------------------------------------------- plumbing
+    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
+        if os.environ.get("QG_VERBOSE"):
+            log(f"{self.address_string()} {fmt % args}")
+
+    def _send(self, code: int, body: bytes = b"", ctype: str = "text/plain; charset=utf-8",
+              headers: dict | None = None, cookie: str | None = None) -> None:
+        accepts = self.headers.get("Accept-Encoding", "")
+        payload = body
+        extra = {}
+        if body and "gzip" in accepts and len(body) > 1200:
+            payload = gzip.compress(body, 6)
+            extra["Content-Encoding"] = "gzip"
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+
+    def _json(self, obj, code: int = 200, cookie: str | None = None) -> None:
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode(),
+                   "application/json; charset=utf-8", cookie=cookie)
+
+    def _redirect(self, location: str, cookie: str | None = None) -> None:
+        self._send(302, b"", "text/plain", headers={"Location": location}, cookie=cookie)
+
+    def _cookie_value(self, name: str) -> str | None:
+        raw = self.headers.get("Cookie", "")
+        for part in raw.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return None
+
+    def _session_email(self) -> str | None:
+        return auth.read_session(self._cookie_value(COOKIE))
+
+    def _session_cookie(self, email: str) -> str:
+        days = int(CFG.get("session_days", 30))
+        secure = (CFG.get("public_url") or "").startswith("https")
+        return (f"{COOKIE}={auth.make_session(email)}; Path={BASE or '/'}; Max-Age={days * 86400}; "
+                f"HttpOnly; SameSite=Lax" + ("; Secure" if secure else ""))
+
+    def _clear_cookie(self) -> str:
+        secure = (CFG.get("public_url") or "").startswith("https")
+        return f"{COOKIE}=; Path={BASE or '/'}; Max-Age=0; HttpOnly; SameSite=Lax" + (
+            "; Secure" if secure else "")
+
+    def _whoami(self) -> tuple[str | None, str]:
+        email = self._session_email()
+        if email:
+            return email, "session"
+        # Login por chave de acesso vira uma sessão normal; aqui só reportamos.
+        return None, ""
+
+    def _path(self) -> str:
+        path = urlparse(self.path).path
+        if BASE and path.startswith(BASE):
+            path = path[len(BASE):]
+        return path or "/"
+
+    # ------------------------------------------------------------------- verbs
+    def do_GET(self) -> None:  # noqa: N802
+        try:
+            self.route_get()
+        except BrokenPipeError:
+            pass
+        except Exception:  # noqa: BLE001
+            log("ERRO GET " + traceback.format_exc())
+            self._send(500, b"erro interno")
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self.do_GET()
+
+    def do_POST(self) -> None:  # noqa: N802
+        try:
+            self.route_post()
+        except BrokenPipeError:
+            pass
+        except Exception:  # noqa: BLE001
+            log("ERRO POST " + traceback.format_exc())
+            self._send(500, b"erro interno")
+
+    # ------------------------------------------------------------- GET router
+    def route_get(self) -> None:
+        path = self._path()
+
+        if path == "/api/health":
+            return self._json({"ok": True, "app": "qg", "snapshot_age_min": round(snapshot_age_min(), 1),
+                               "refreshing": _refreshing})
+
+        if path == "/auth/google":
+            try:
+                url = auth.authorize_url(auth.state_token())
+            except Exception as exc:  # noqa: BLE001
+                return self._send(400, f"Google login indisponível: {esc(str(exc))}".encode())
+            return self._redirect(url)
+
+        if path == "/auth/callback":
+            return self.auth_callback()
+
+        if path in ("/login", "/login/"):
+            return self._send(200, self.login_page().encode(), "text/html; charset=utf-8")
+
+        if path.startswith("/static/"):
+            return self.serve_static(path[len("/static/"):])
+
+        email = self._session_email()
+        if not email:
+            return self._redirect(f"{BASE}/login")
+
+        if path in ("/", ""):
+            return self.serve_static("index.html")
+
+        if path == "/api/state":
+            maybe_refresh()
+            snap = collector.load()
+            if not snap:
+                start_refresh("primeira carga")
+                return self._json({"ok": False, "pending": True, "message": "montando o primeiro snapshot…"}, 503)
+            return self._json(snap)
+
+        if path == "/api/session":
+            return self._json({"email": email, "auth": auth.status()})
+
+        if path == "/logout":
+            return self._redirect(f"{BASE}/login", cookie=self._clear_cookie())
+
+        return self._send(404, b"nao encontrado")
+
+    # ------------------------------------------------------------ POST router
+    def route_post(self) -> None:
+        path = self._path()
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        try:
+            body = json.loads(raw or b"{}")
+        except json.JSONDecodeError:
+            body = {}
+
+        if path == "/auth/token":
+            ip = self.client_address[0]
+            if rate_limited(ip):
+                return self._json({"ok": False, "error": "muitas tentativas — espere 10 min"}, 429)
+            if not auth.check_access_key(body.get("key", "")):
+                return self._json({"ok": False, "error": "chave inválida"}, 401)
+            email = (CFG.get("allowed_emails") or ["ana"])[0]
+            log(f"login por chave de acesso ({ip})")
+            return self._json({"ok": True, "email": email},
+                              cookie=self._session_cookie(email))
+
+        if path == "/logout":
+            return self._json({"ok": True}, cookie=self._clear_cookie())
+
+        email = self._session_email()
+        if not email:
+            return self._json({"ok": False, "error": "sem sessão"}, 401)
+
+        if path == "/api/refresh":
+            start_refresh("manual")
+            for _ in range(120):        # até ~90 s esperando o build novo
+                if _refreshing["running"]:
+                    time.sleep(0.75)
+                    continue
+                break
+            snap = collector.load() or {}
+            return self._json({"ok": True, "generated_at": snap.get("generated_at"),
+                               "build_seconds": snap.get("build_seconds"),
+                               "errors": snap.get("errors")})
+
+        if path == "/api/todo/toggle":
+            return self.todo_toggle(body)
+
+        return self._json({"ok": False, "error": "rota desconhecida"}, 404)
+
+    # ------------------------------------------------------------ login/callback
+    def login_page(self) -> str:
+        st = auth.status()
+        template = open(os.path.join(WEB, "login.html"), encoding="utf-8").read()
+        google = st["google_configured"]
+        google_block = (
+            f'<a class="btn btn-google" href="{BASE}/auth/google">'
+            '<span class="g">G</span> Entrar com Google</a>'
+            if google else
+            '<div class="setup"><b>Login com Google ainda não configurado.</b>'
+            '<p>Falta criar o cliente OAuth "Web application" no Google Cloud e colar o '
+            'Client ID + Secret no <code>qg.config.json</code> / '
+            '<code>secrets/qg-google-client-secret</code>. '
+            'Enquanto isso, use a chave de acesso abaixo.</p></div>'
+        )
+        return (template
+                .replace("{{GOOGLE_BLOCK}}", google_block)
+                .replace("{{BASE}}", BASE)
+                .replace("{{ERROR}}", ""))
+
+    def auth_callback(self) -> None:
+        qs = parse_qs(urlparse(self.path).query)
+        state = (qs.get("state") or [""])[0]
+        code = (qs.get("code") or [""])[0]
+        err = (qs.get("error") or [""])[0]
+        if err:
+            return self._send(400, f"Google devolveu erro: {esc(err)}".encode())
+        if not auth.state_ok(state):
+            return self._send(400, b"state invalido ou expirado (tente de novo)")
+        if not code:
+            return self._send(400, b"sem code")
+
+        try:
+            tokens = auth.exchange_code(code)
+            info = auth.userinfo(tokens["access_token"])
+        except Exception as exc:  # noqa: BLE001
+            log(f"callback falhou: {exc}")
+            return self._send(502, f"falha ao falar com o Google: {esc(str(exc))}".encode())
+
+        email = (info.get("email") or "").lower()
+        verified = bool(info.get("email_verified") or info.get("verified_email"))
+        allowed = [e.lower() for e in CFG.get("allowed_emails", [])]
+        if email not in allowed:
+            log(f"login NEGADO para {email or '(sem email)'}")
+            return self._send(403, (
+                f"<h1>QG é privado</h1><p>A conta <b>{esc(email or 'desconhecida')}</b> não tem acesso.</p>"
+            ).encode(), "text/html; charset=utf-8")
+        if not verified:
+            return self._send(403, b"<h1>e-mail do Google nao verificado</h1>",
+                              "text/html; charset=utf-8")
+
+        tokens["email"] = email
+        auth.save_tokens(tokens)
+        log(f"login OK: {email}")
+        start_refresh("login")
+        return self._redirect(f"{BASE}/", cookie=self._session_cookie(email))
+
+    # ---------------------------------------------------------------- todo edit
+    def todo_toggle(self, body: dict) -> None:
+        import hashlib
+        import re
+
+        tid = str(body.get("id") or "")
+        want_done = bool(body.get("done"))
+        if not re.fullmatch(r"[0-9a-f]{10}", tid):
+            return self._json({"ok": False, "error": "id inválido"}, 400)
+        try:
+            with open(collector.TODO_FILE, encoding="utf-8") as fh:
+                lines = fh.read().splitlines(keepends=True)
+        except FileNotFoundError:
+            return self._json({"ok": False, "error": "arquivo do todo não existe"}, 500)
+
+        hit = False
+        for i, line in enumerate(lines):
+            m = collector.TODO_RE.match(line.rstrip("\n"))
+            if not m:
+                continue
+            raw = m.group("text")
+            if hashlib.sha1(raw.encode()).hexdigest()[:10] != tid:
+                continue
+            mark = "x" if want_done else " "
+            new_line = line.replace(f"[{m.group('mark')}]", f"[{mark}]", 1)
+            lines[i] = new_line
+            hit = True
+            break
+        if not hit:
+            return self._json({"ok": False, "error": "item não encontrado (mudou no Hermes?)"}, 409)
+
+        tmp = collector.TODO_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.writelines(lines)
+        os.replace(tmp, collector.TODO_FILE)
+        todos = collector.build_todos()
+        log(f"todo: {tid} → {'feito' if want_done else 'aberto'}")
+        return self._json({"ok": True, "todos": todos})
+
+    # ------------------------------------------------------------------ static
+    def serve_static(self, rel: str) -> None:
+        rel = rel.split("?")[0]
+        safe = os.path.normpath(os.path.join(WEB, rel))
+        if not safe.startswith(WEB) or not os.path.isfile(safe):
+            return self._send(404, b"nao encontrado")
+        ctype = mimetypes.guess_type(safe)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        with open(safe, "rb") as fh:
+            data = fh.read()
+        headers = {"Content-Security-Policy":
+                   "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                   "script-src 'self'; "
+                   "connect-src 'self'; base-uri 'none'; form-action 'self'"} \
+            if safe.endswith(".html") else None
+        self._send(200, data, ctype, headers=headers)
+
+
+def main() -> None:
+    os.makedirs(collector.DATA_DIR, exist_ok=True)
+    if snapshot_age_min() > TTL_MIN:
+        start_refresh("startup")
+    auth.ensure_access_key()
+    log(f"QG em http://{HOST}:{PORT}{BASE} (público: {CFG.get('public_url')})")
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv.daemon_threads = True
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0e11">
+<meta name="robots" content="noindex, nofollow">
+<title>QG · Quartel General</title>
+<link rel="stylesheet" href="/qg/static/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧭</text></svg>">
+</head>
+<body>
+<div class="shell">
+  <div class="topbar">
+    <div class="brand">
+      <h1>Q<span>G</span></h1>
+      <span class="sub" id="dateSub">—</span>
+    </div>
+    <button class="icon-btn" id="refreshBtn" title="Atualizar dados">↻</button>
+    <button class="icon-btn" id="logoutBtn" title="Sair">⏻</button>
+  </div>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab on" data-tab="hoje">Hoje</button>
+    <button class="tab" data-tab="agenda">Agenda</button>
+    <button class="tab" data-tab="ciclo">Ciclo</button>
+    <button class="tab" data-tab="tarefas">Tarefas</button>
+    <button class="tab" data-tab="transitos">Trânsitos</button>
+    <button class="tab" data-tab="caixa">Caixa</button>
+  </nav>
+
+  <main id="main">
+    <div class="card"><div class="skel" style="width:45%"></div><div class="skel" style="width:70%"></div><div class="skel" style="width:30%"></div></div>
+  </main>
+
+  <div class="footer" id="footer"></div>
+</div>
+<script src="/qg/static/app.js"></script>
+</body>
+</html>

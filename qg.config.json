@@ -1,0 +1,11 @@
+{
+  "public_url": "https://app.portellolabs.co/qg",
+  "base_path": "/qg",
+  "host": "127.0.0.1",
+  "port": 8792,
+  "allowed_emails": ["analpbastos@gmail.com"],
+  "google_client_id": "",
+  "session_days": 30,
+  "mirror_to_hermes_token": true,
+  "snapshot_ttl_minutes": 15
+}
