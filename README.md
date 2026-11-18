@@ -43,8 +43,18 @@ da fase destacadas; e **só os sintomas que você registrou na fase atual**.
 
 ### Tarefas
 O `ana-todo.md` com marcar/desmarcar — o mesmo arquivo que o Hermes usa. Os títulos
-`##` do arquivo viram **seções** na tela (Hoje, Semana…); itens sem seção caem em
-"outras". Marcar aqui já tira o item do lembrete do Hermes, que lê o mesmo arquivo.
+`##` do arquivo viram **seções** na tela (Hoje, Semana, Blocked…); itens sem seção
+caem em "outras". Marcar aqui já tira o item do lembrete do Hermes, que lê o mesmo
+arquivo.
+
+- **+** cria tarefa na seção escolhida (chips Hoje / Semana / Blocked).
+- **Arrastar** a tarefa muda a seção e a ordem: soltar em cima de outra linha insere
+  antes/depois dela, soltar no título da seção joga pro fim. No celular o arrasto
+  começa com long-press (250 ms).
+- **🔒 bloquear** pede o motivo e move pra `Blocked`, escrevendo
+  `Tarefa → motivo` no arquivo (o motivo aparece em rosa embaixo); **🔓** desbloqueia
+  e devolve a tarefa pra primeira seção — arrastar uma tarefa bloqueada de volta
+  também apaga o motivo.
 
 ![Aba Tarefas](docs/screenshots/tarefas.webp)
 

@@ -649,12 +649,48 @@
   }
 
   // ------------------------------------------------------------------ Tarefas
-  function todoRow(t, interactive) {
-    const row = el('div', 'todo' + (t.done ? ' done' : '') + (t.pending ? ' pending' : ''));
-    row.innerHTML = `<div class="box">✓</div><div class="txt">${esc(t.text)}</div>`;
+  const BLOCK_SEP = ' → ';
+
+  function todoRow(t, interactive, canBlock) {
+    const arrow = t.text.indexOf(BLOCK_SEP);
+    const mainTxt = arrow > 0 ? t.text.slice(0, arrow) : t.text;
+    const why = arrow > 0 ? t.text.slice(arrow + BLOCK_SEP.length) : '';
+    const blocked = !!why;
+    const row = el('div', 'todo' + (t.done ? ' done' : '') + (t.pending ? ' pending' : '')
+      + (blocked ? ' blocked' : ''));
+    row.innerHTML = `<div class="box">✓</div><div class="txt">${esc(mainTxt)}`
+      + (why ? `<div class="why">→ ${esc(why)}</div>` : '') + '</div>';
+
+    if (canBlock && !t.done) {
+      const lock = el('button', 'ta-lock', blocked ? '🔓' : '🔒');
+      lock.title = blocked ? 'desbloquear' : 'bloquear (com motivo)';
+      lock.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        let body;
+        if (blocked) body = { id: t.id };
+        else {
+          const reason = window.prompt('por que está bloqueada?');
+          if (!reason || !reason.trim()) return;
+          body = { id: t.id, reason: reason.trim() };
+        }
+        lock.disabled = true;
+        try {
+          const res = await fetch(API + (blocked ? '/todo/unblock' : '/todo/block'), {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          const data = await res.json();
+          if (data.ok) { STATE.todos = data.todos; render(); return; }
+          alert(data.error || 'não deu');
+        } catch (err) { alert('falha de rede'); }
+        lock.disabled = false;
+      });
+      row.appendChild(lock);
+    }
     if (interactive) {
       row.addEventListener('click', async () => {
         if (t.pending) return;
+        if (row.dataset.suppressClick) return;   // acabou de arrastar
         t.pending = true;
         row.classList.add('pending');
         try {
@@ -673,13 +709,176 @@
     return row;
   }
 
+  // --------------------------------------------- Tarefas: arrastar e adicionar
+  let TODO_ADD_OPEN = false;
+
+  function todoHintClear() {
+    document.querySelectorAll('.drop-before,.drop-after,.drop-on')
+      .forEach((n) => n.classList.remove('drop-before', 'drop-after', 'drop-on'));
+  }
+
+  function todoTargetAt(x, y, dragRow) {
+    let row = null, head = null, list = null;
+    for (const n of document.elementsFromPoint(x, y)) {
+      if (n === dragRow || !n.classList) continue;
+      if (!row && n.classList.contains('todo')) row = n;
+      else if (!head && n.classList.contains('sec-head')) head = n;
+      else if (!list && n.classList.contains('list') && n.dataset.sec != null) list = n;
+    }
+    if (row) {
+      const r = row.getBoundingClientRect();
+      const before = y < r.top + r.height / 2;
+      let after = row.dataset.id;
+      if (before) {
+        const prev = row.previousElementSibling;
+        after = (prev && prev.classList && prev.classList.contains('todo')) ? prev.dataset.id : null;
+      }
+      return { el: row, cls: before ? 'drop-before' : 'drop-after',
+               section: row.dataset.sec || '', after };
+    }
+    if (head) return { el: head, cls: 'drop-on', section: head.dataset.sec || '', after: '__end__' };
+    if (list) return { el: list, cls: 'drop-on', section: list.dataset.sec || '', after: '__end__' };
+    return null;
+  }
+
+  async function todoDrop(st) {
+    const hit = st.hint;
+    todoHintClear();
+    st.row.style.transform = '';
+    st.row.classList.remove('dragging', 'armed');
+    document.body.classList.remove('todo-dragging');
+    if (!hit) return;
+    if (hit.after === st.t.id) return;
+    try {
+      const res = await fetch(API + '/todo/move', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: st.t.id, section: hit.section, after_id: hit.after }),
+      });
+      const data = await res.json();
+      if (data.ok) { STATE.todos = data.todos; render(); return; }
+      alert(data.error || 'não deu');
+    } catch (e) { alert('falha de rede'); }
+    render();
+  }
+
+  function attachTodoDrag(row, t) {
+    row.dataset.id = t.id;
+    row.dataset.sec = t.section || '';
+    if (t.done) return;
+    let st = null, timer = null;
+    const stop = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    function onMove(e) {
+      if (!st) return;
+      if (!st.active) {
+        if (Math.hypot(e.clientX - st.startX, e.clientY - st.startY) < 9) return;
+        if (st.touch) return;            // no toque, só arrasta depois do long-press
+        st.active = true;
+        st.row.classList.add('dragging');
+        document.body.classList.add('todo-dragging');
+      }
+      if (e.cancelable) e.preventDefault();
+      st.row.style.transform = `translateY(${e.clientY - st.startY}px)`;
+      const hit = todoTargetAt(e.clientX, e.clientY, st.row);
+      todoHintClear();
+      st.hint = hit ? { section: hit.section, after: hit.after } : null;
+      if (hit) hit.el.classList.add(hit.cls);
+    }
+    function onUp() {
+      stop();
+      const cur = st;
+      st = null;
+      if (!cur) return;
+      if (cur.active) {
+        row.dataset.suppressClick = '1';   // o click vem depois do pointerup
+        setTimeout(() => { delete row.dataset.suppressClick; }, 400);
+        todoDrop(cur);
+      } else {
+        row.classList.remove('armed');
+      }
+    }
+    row.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      st = { t, row, startX: e.clientX, startY: e.clientY,
+             touch: e.pointerType === 'touch', active: false, hint: null };
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      if (st.touch) {
+        timer = setTimeout(() => {
+          if (st && !st.active) {
+            st.active = true;
+            st.row.classList.add('dragging', 'armed');
+            document.body.classList.add('todo-dragging');
+            if (navigator.vibrate) { try { navigator.vibrate(12); } catch (err) { /* noop */ } }
+          }
+        }, 260);
+      }
+    });
+  }
+
+  document.addEventListener('touchmove', (e) => {
+    if (document.body.classList.contains('todo-dragging') && e.cancelable) e.preventDefault();
+  }, { passive: false });
+
+  function todoAddBlock(todo) {
+    const secs = (todo.sections || []).filter(Boolean);
+    const options = secs.length ? secs : ['Hoje'];
+    let chosen = options[0];
+    const box = el('div', 'todo-add');
+    box.innerHTML = `<input class="ta-input" maxlength="180" placeholder="nova tarefa…" autocomplete="off">
+      <div class="ta-row"><div class="ta-secs"></div><button class="ta-ok">adicionar</button></div>`;
+    const input = box.querySelector('.ta-input');
+    const ok = box.querySelector('.ta-ok');
+    const wrap = box.querySelector('.ta-secs');
+    for (const s of options) {
+      const b = el('button', 'chip' + (s === chosen ? ' neon' : ''), esc(s));
+      b.addEventListener('click', () => {
+        chosen = s;
+        [...wrap.children].forEach((c) => c.classList.toggle('neon', c === b));
+      });
+      wrap.appendChild(b);
+    }
+    const submit = async () => {
+      const text = input.value.trim();
+      if (!text || ok.disabled) return;
+      ok.disabled = true;
+      try {
+        const res = await fetch(API + '/todo/add', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, section: chosen }),
+        });
+        const data = await res.json();
+        if (data.ok) { STATE.todos = data.todos; render(); return; }
+        alert(data.error || 'não deu');
+      } catch (e) { alert('falha de rede'); }
+      ok.disabled = false;
+    };
+    ok.addEventListener('click', submit);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    if (TODO_ADD_OPEN) setTimeout(() => input.focus(), 30);
+    return box;
+  }
+
   function renderTarefas(main) {
     const todo = STATE.todos || {};
     const all = todo.items || [];
     const open = all.filter((t) => !t.done);
     const done = all.filter((t) => t.done);
     const card = el('div', 'card');
-    card.innerHTML = `<h2>${open.length} abertas · ${done.length} feitas</h2>`;
+    const head = el('div', 'row spread ta-head');
+    head.appendChild(el('h2', '', `${open.length} abertas · ${done.length} feitas`));
+    const plus = el('button', 'ta-plus', '+');
+    plus.title = 'nova tarefa';
+    plus.addEventListener('click', () => { TODO_ADD_OPEN = !TODO_ADD_OPEN; render(); });
+    head.appendChild(plus);
+    card.appendChild(head);
+    if (TODO_ADD_OPEN) card.appendChild(todoAddBlock(todo));
+
     if (!open.length) card.appendChild(el('div', 'empty', 'Nada pendente. 🎉'));
     else {
       const groups = new Map();
@@ -692,16 +891,29 @@
       if (groups.has('')) order.push('');
       if (order.length <= 1) {
         const l = el('div', 'list');
-        for (const t of open) l.appendChild(todoRow(t, true));
+        l.dataset.sec = order[0] || '';
+        for (const t of open) {
+          const row = todoRow(t, true, true);
+          attachTodoDrag(row, t);
+          l.appendChild(row);
+        }
         card.appendChild(l);
       } else {
         for (const sec of order) {
           const list = groups.get(sec) || [];
-          const head = el('div', 'sec-head', sec ? esc(sec) : 'outras');
-          head.appendChild(el('span', 'sec-count', String(list.length)));
-          card.appendChild(head);
+          const blockedSec = (sec || '').toLowerCase() === 'blocked';
+          const sh = el('div', 'sec-head' + (blockedSec ? ' is-blocked' : ''),
+            sec ? (blockedSec ? '🚫 ' + esc(sec) : esc(sec)) : 'outras');
+          sh.dataset.sec = sec;
+          sh.appendChild(el('span', 'sec-count', String(list.length)));
+          card.appendChild(sh);
           const l = el('div', 'list');
-          for (const t of list) l.appendChild(todoRow(t, true));
+          l.dataset.sec = sec;
+          for (const t of list) {
+            const row = todoRow(t, true, true);
+            attachTodoDrag(row, t);
+            l.appendChild(row);
+          }
           card.appendChild(l);
         }
       }
