@@ -91,6 +91,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   white-space: nowrap; transition: .15s; font-weight: 500;
 }
 .tab:hover { color: var(--ink); background: var(--card); }
+/* dez abas: no desktop quebra em duas linhas em vez de esconder as últimas */
+@media (min-width: 760px) {
+  .tabs { flex-wrap: wrap; overflow-x: visible; }
+}
 .tab.on { background: linear-gradient(100deg, var(--neon) 10%, #b6ff7a 62%, var(--pink) 128%);
   color: #06140a; font-weight: 700; box-shadow: var(--glow); }
 
@@ -365,12 +369,12 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 
 
 /* ---------------------------------------------------------------- mídia kit */
-.mk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; margin-top: 10px; }
+.mk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px; margin-top: 10px; }
 .mk-item { background: var(--card-2); border: 1px solid var(--line); border-radius: 12px;
   overflow: hidden; cursor: pointer; transition: border-color .15s, transform .1s; }
 .mk-item:hover { border-color: #3a434f; transform: translateY(-1px); }
 .mk-item.off { opacity: .45; }
-.mk-media { position: relative; height: 96px; background: #0a0c0f; display: flex;
+.mk-media { position: relative; height: 100px; background: #0a0c0f; display: flex;
   align-items: center; justify-content: center; overflow: hidden; }
 .mk-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mk-play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -386,4 +390,3 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   overflow: hidden; background: #07080a; }
 .mk-preview img { width: 100%; max-height: 420px; object-fit: contain; display: block; }
 .mk-preview video { width: 100%; max-height: 420px; display: block; background: #000; }
-.mk-detail .ev-form { margin-top: 4px; }

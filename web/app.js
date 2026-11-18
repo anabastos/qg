@@ -120,6 +120,7 @@
     if (TAB === 'eventos' && EV.mounted && EV.loaded) return;   // nao zera o que esta sendo digitado
     if (TAB === 'tabs' && SH.mounted && SH.loaded) return;
     if (TAB === 'roteiros' && WR.mounted && WR.loaded) return;
+    if (TAB === 'midia' && MK.mounted && MK.loaded) return;
     const main = $('#main');
     main.innerHTML = '';
     const warn = (STATE.errors || []).filter((e) => e.section !== 'rotas'
@@ -132,6 +133,7 @@
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
       tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
       eventos: renderEventos, tabs: renderTabs, roteiros: renderWriter,
+      midia: renderMidiaKit,
     }[TAB];
     view(main);
     $('#footer').textContent = 'QG · dados de ' + (STATE.generated_at || '').slice(11, 16) +
@@ -1898,6 +1900,7 @@
   const mkSiteUrl = 'https://anabastos.me/dj/#midia';
 
   function renderMidiaKit(main) {
+    MK.mounted = true;
     if (!MK.loaded && !MK.loading) {
       MK.loading = true;
       mkLoad().then(() => { MK.loaded = true; MK.loading = false; mkRender(); })
@@ -2182,6 +2185,7 @@
     else { SH.loaded = false; SH.loading = false; }
     if (TAB !== 'roteiros') { WR.mounted = false; }
     else if (!WR.open) { WR.loaded = false; WR.loading = false; }
+    if (TAB !== 'midia') { MK.mounted = false; } else { MK.loaded = false; MK.loading = false; }
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === b));
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
