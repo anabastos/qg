@@ -87,6 +87,29 @@ O primeiro login já grava o refresh token do Calendar.
 - Roteiro editável à mão na aba (`editar` → textarea → salvar), com copiar e
   baixar `.md`. Apagar projeto manda pra `.trash-writer/` ao lado de `data/`.
 
+## Mídia kit (aba `midia`)
+
+`mediakit.py` · dados em `/opt/data/mediakit` (volume do NAS, fora do repo):
+
+```
+library.json   um item por arquivo: título, legenda, crédito, tags, ordem, site on/off
+logo/ fotos/ videos/ bio/   originais
+thumbs/        webp 1400px (PIL) e poster de vídeo (ffmpeg)
+.trash/        removidos (recuperáveis)
+```
+
+- **Upload** pela aba (base64, 90 MB) ou jogando arquivo direto na pasta + "escanear
+  pasta do NAS". Dedupe por **sha256**: o mesmo arquivo não entra duas vezes.
+- **Publicado no site** é um flag por item (`site`): o manifesto público
+  `/qg/mediakit/manifest.json` só lista o que está marcado. O app sempre vê tudo.
+- Rotas públicas (sem sessão): `GET /mediakit/manifest.json`, `/mediakit/file/<id>`,
+  `/mediakit/thumb/<id>` — é daqui que o anabastos.me/dj lê a seção Mídia.
+- Miniaturas: PIL (instalado no venv de health) para imagem, ffmpeg/ffprobe para
+  poster e duração de vídeo. "regenerar miniaturas" refaz tudo.
+- Aba: totais, ações (escanear, miniaturas), upload por categoria, grid de cards,
+  e editor por item (título/legenda/crédito/tags, publicar no site, ↑↓ ordem,
+  abrir original, copiar link, remover → lixeira).
+
 ## Operação
 
 | o quê | onde |
