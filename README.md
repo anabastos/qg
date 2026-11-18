@@ -88,11 +88,12 @@ categoria/cor, favoritas e "nunca usadas". A lista vem do sync local
 **↻ sincronizar** roda o sync de novo.
 
 Para **apagar** (e, quando o formato de criação estiver descoberto, **adicionar**)
-a peça na conta de verdade: **entrar com Google no Whering** — o QG faz o OAuth
-dele, troca o `id_token` do Google por um token do Firebase da Whering
-(`accounts:signInWithIdp`) e guarda **só o `refreshToken`** em
-`/opt/data/secrets/whering-token.json`. A senha da Whering nunca passa por aqui, e
-o `uid` é conferido no login (token de outra conta é recusado).
+a peça na conta de verdade é preciso entrar na Whering, dentro da aba: a Whering
+**não tem login com Google** (o app deles é e-mail + senha no Firebase), então o
+formulário faz o `signInWithPassword` **direto do navegador** pro Firebase deles —
+a senha nunca passa pelo servidor do QG. O navegador manda só o `refreshToken`,
+que fica em `/opt/data/secrets/whering-token.json` (0600) depois de conferido: o
+`uid` tem que ser o da Ana (`PCOvgx9CW3ffWdEYmBsXfMZzZpC2`), senão é recusado.
 
 ![Aba Guarda-roupa](docs/screenshots/guardaroupa.webp)
 
@@ -243,13 +244,15 @@ thumbs/        webp 1400px (PIL) e poster de vídeo (ffmpeg)
   (cheia). As duas aceitam `?t=<token>` porque o `<img>` não manda header; a imagem
   vem do `img/` local quando existe, senão é baixada da Whering e guardada em
   `cache/` (miniatura em `cache/thumbs/`, PIL do venv de health).
-- **Escrita** — `DELETE /api/whering/delete` (rota por trás do login) e
-  `POST /api/whering/create`. Autenticação: **OAuth do QG com escopo só de
-  identidade** (`/auth/whering` → `state=wh:…` → mesmo `/auth/callback`), trocado
-  por token do Firebase via `accounts:signInWithIdp`; fica no servidor apenas o
-  `refreshToken` (`/opt/data/secrets/whering-token.json`, 0600) e o `uid` é
-  conferido contra `PCOvgx9CW3ffWdEYmBsXfMZzZpC2`. O `id_token` do Firebase (1 h) é
-  renovado por `securetoken.googleapis.com`.
+- **Login** — `POST /api/whering/login` recebe só o `refreshToken` que o navegador
+  obteve do `identitytoolkit` da Whering (email+senha, no cliente), troca por um
+  `id_token`, confere o `user_id` contra `PCOvgx9CW3ffWdEYmBsXfMZzZpC2` e grava em
+  `/opt/data/secrets/whering-token.json` (0600). `POST /api/whering/logout` apaga.
+  O `id_token` (1 h) é renovado por `securetoken.googleapis.com`; a chave web do
+  projeto vai no payload (`fb_key`) porque é pública (está no JS do site deles).
+  O CSP do app precisa de `connect-src https://identitytoolkit.googleapis.com`.
+- **Escrita** — `DELETE /api/whering/delete` e `POST /api/whering/create` (este
+  ainda em descoberta).
 - Ao apagar, a peça sai também do espelho local (senão ela voltaria no próximo
   `/api/whering`); a confirmação é um `confirm()` no card de detalhe.
 

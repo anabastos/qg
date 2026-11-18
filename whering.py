@@ -224,17 +224,22 @@ def login_state() -> dict:
     }
 
 
-def connect_google(google_id_token: str) -> dict:
-    """Troca o id_token do Google por um token do Firebase da conta Whering."""
-    if not google_id_token:
-        raise ValueError("sem id_token do Google")
-    body = json.dumps({
-        "postBody": "id_token=" + google_id_token + "&providerId=google.com",
-        "requestUri": "http://localhost",
-        "returnSecureToken": True,
+def connect_session(refresh_token: str) -> dict:
+    """Recebe o refreshToken que o navegador obteve do Firebase e valida a conta.
+
+    A senha da Whering nunca passa por aqui: o login (email+senha) é feito no
+    navegador direto no `identitytoolkit` do Google, e só o refreshToken chega.
+    Antes de gravar, o token é trocado por um id_token e o `user_id` devolvido tem
+    que ser o da Ana — senão a aba apagaria peça do perfil errado.
+    """
+    if not refresh_token or len(refresh_token) < 20:
+        raise ValueError("refresh token vazio")
+    body = urllib.parse.urlencode({
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
     }).encode()
-    req = urllib.request.Request(IDP_URL + "?key=" + FB_KEY, data=body,
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(REFRESH_URL + "?key=" + FB_KEY, data=body,
+                                 headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
         with urllib.request.urlopen(req, timeout=25) as resp:
             data = json.loads(resp.read().decode("utf-8", "replace"))
@@ -243,26 +248,31 @@ def connect_google(google_id_token: str) -> dict:
         try:
             msg = json.loads(detail)["error"]["message"]
         except Exception:  # noqa: BLE001
-            msg = detail[:200]
-        raise RuntimeError(f"Whering recusou o login Google: {msg}") from exc
+            msg = detail[:160]
+        raise RuntimeError(f"o Firebase recusou esse login: {msg}") from exc
 
-    uid = data.get("localId", "")
+    uid = data.get("user_id", "")
     if uid != UID:
         raise RuntimeError(
-            "esse Google não é a conta do Whering (uid diferente) — "
-            f"recebi {uid or 'nada'}, esperava {UID}. "
-            "A conta do Whering não deve estar ligada a esse Google.")
-    if not data.get("refreshToken"):
-        raise RuntimeError("o Firebase não devolveu refreshToken")
+            "essa conta não é a do Whering da Ana (uid diferente) — "
+            f"recebi {uid or 'nada'}, esperava {UID}")
     _save_secret({
-        "refresh_token": data["refreshToken"],
+        "refresh_token": refresh_token,
         "email": data.get("email", ""),
         "uid": uid,
         "saved_at": int(time.time()),
     })
-    _fb_cache.update({"id_token": data.get("idToken", ""),
-                      "exp": time.time() + int(data.get("expiresIn", 3600)) - 120})
+    _fb_cache.update({"id_token": data.get("id_token", ""),
+                      "exp": time.time() + int(data.get("expires_in", 3600)) - 120})
     return {"email": data.get("email", ""), "uid": uid}
+
+
+def disconnect() -> None:
+    try:
+        os.remove(TOKEN_FILE)
+    except OSError:
+        pass
+    _fb_cache.update({"id_token": "", "exp": 0.0})
 
 
 def id_token() -> str:
@@ -369,4 +379,5 @@ def sync(timeout: int = 180) -> dict:
 
 def payload() -> dict:
     return {"ok": True, "user": USERNAME, "uid": UID, "auth": login_state(),
+            "fb_key": FB_KEY, "login_email": (summary() or {}).get("email", ""),
             "pieces": pieces(), **meta()}

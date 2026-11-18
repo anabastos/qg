@@ -142,14 +142,7 @@
       TAB = wantTab;
       document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === wantTab));
     }
-    if (qs.get('wh') === 'ok') {
-      WH.status = '✓ conta do Whering conectada — agora dá pra apagar e adicionar';
-      WH.statusOk = true;
-    } else if (qs.get('wh') === 'erro') {
-      WH.status = '⚠️ ' + (qs.get('m') || 'não deu pra conectar o Whering');
-      WH.statusOk = false;
-    }
-    if (wantTab || qs.get('wh')) {
+    if (wantTab) {
       try { history.replaceState(null, '', BASE + '/'); } catch (e) { /* noop */ }
     }
     try {
@@ -2951,6 +2944,7 @@
   const WH = { data: null, loaded: false, loading: false, mounted: false,
     q: '', cat: '', cor: '', fav: false, unused: false, open: null, busy: '',
     status: '', statusOk: true, formOpen: false,
+    loginEmail: '', loginPass: '', loginBusy: false,
     form: { cat: '', cores: '', tags: '', marca: '' } };
 
   async function whLoad() {
@@ -3080,6 +3074,83 @@
     return card;
   }
 
+  const WH_ERROS = {
+    EMAIL_NOT_FOUND: 'esse e-mail não tem conta no Whering',
+    INVALID_PASSWORD: 'senha errada',
+    INVALID_LOGIN_CREDENTIALS: 'e-mail ou senha errados',
+    INVALID_EMAIL: 'e-mail inválido',
+    USER_DISABLED: 'conta desativada na Whering',
+    TOO_MANY_ATTEMPTS_TRY_LATER: 'muitas tentativas — espere um pouco',
+    MISSING_PASSWORD: 'digite a senha',
+  };
+
+  async function whLogin() {
+    const d = WH.data || {};
+    const email = (WH.loginEmail || '').trim();
+    const pass = WH.loginPass || '';
+    if (!email || !pass) {
+      WH.status = '⚠️ preencha e-mail e senha da Whering'; WH.statusOk = false; whRender(); return;
+    }
+    WH.loginBusy = true; WH.status = ''; whRender();
+    try {
+      // login direto no Firebase da Whering: a senha NÃO passa pelo servidor do QG
+      const res = await _rawFetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='
+        + encodeURIComponent(d.fb_key || ''), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: pass, returnSecureToken: true }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const code = (out && out.error && out.error.message || '').split(' ')[0];
+        throw new Error(WH_ERROS[code] || code || ('HTTP ' + res.status));
+      }
+      await whPost('/login', { refresh_token: out.refreshToken });
+      WH.loginPass = '';
+      WH.status = '✓ Whering conectado — agora dá pra apagar e adicionar';
+      WH.statusOk = true;
+      WH.loaded = false;
+    } catch (e) {
+      WH.status = '⚠️ ' + e.message; WH.statusOk = false;
+    }
+    WH.loginBusy = false;
+    WH.loaded = false;
+    whRender();
+  }
+
+  function whLoginCard() {
+    const d = WH.data || {};
+    const card = el('div', 'card');
+    card.appendChild(el('h3', '', '🔑 entrar na Whering'));
+    card.appendChild(el('div', 'small muted',
+      'A Whering não tem login com Google — o app deles entra com <b>e-mail e senha</b>. ' +
+      'A senha vai direto pro Firebase deles (aqui do navegador); o QG guarda só a sessão.'));
+    const form = el('div', 'ev-form wh-form');
+    const mkField = (label, type, value, ph) => {
+      const f = el('label', 'field');
+      f.innerHTML = '<span class="field-label">' + esc(label) + '</span>';
+      const inp = el('input');
+      inp.type = type; inp.placeholder = ph || ''; inp.value = value || '';
+      inp.autocomplete = type === 'password' ? 'current-password' : 'username';
+      inp.addEventListener('input', () => {
+        if (type === 'password') WH.loginPass = inp.value; else WH.loginEmail = inp.value;
+      });
+      inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') whLogin(); });
+      f.appendChild(inp);
+      return f;
+    };
+    form.appendChild(mkField('e-mail da Whering', 'email', WH.loginEmail, 'voce@email.com'));
+    form.appendChild(mkField('senha', 'password', WH.loginPass, '••••••••'));
+    card.appendChild(form);
+    const row = el('div', 'row wrap ev-actions');
+    const go = el('button', 'btn-neon', WH.loginBusy ? 'entrando…' : 'entrar');
+    go.disabled = WH.loginBusy;
+    go.addEventListener('click', whLogin);
+    row.appendChild(go);
+    row.appendChild(el('span', 'tiny dim', 'esqueceu a senha? o "forgot password" da Whering resolve'));
+    card.appendChild(row);
+    return card;
+  }
+
   function whAddCard() {
     const d = WH.data || {};
     const auth = d.auth || {};
@@ -3087,13 +3158,7 @@
     card.appendChild(el('h3', '', '➕ adicionar peça'));
     if (!auth.connected) {
       card.appendChild(el('div', 'empty',
-        'Pra adicionar ou apagar de verdade na conta, conecte o Google do Whering.'));
-      const btn = el('button', 'btn-sm');
-      btn.textContent = 'entrar com Google no Whering';
-      btn.addEventListener('click', () => { location.href = BASE + '/auth/whering'; });
-      const row = el('div', 'row wrap ev-actions');
-      row.appendChild(btn);
-      card.appendChild(row);
+        'Pra adicionar ou apagar de verdade na conta, entre na Whering aqui em cima.'));
       return card;
     }
     card.appendChild(el('div', 'small muted',
@@ -3184,15 +3249,17 @@
 
     const acts = el('div', 'row wrap ev-actions');
     if (auth.connected) {
-      const out = el('span', 'chip neon', '✓ Whering conectado');
-      acts.appendChild(out);
-      const relog = el('a', 'btn-sm', 'trocar conta Google');
-      relog.href = BASE + '/auth/whering';
-      acts.appendChild(relog);
-    } else {
-      const btn = el('a', 'btn-neon', 'entrar com Google no Whering');
-      btn.href = BASE + '/auth/whering';
-      acts.appendChild(btn);
+      acts.appendChild(el('span', 'chip neon', '✓ Whering conectado'));
+      const off = el('button', 'btn-sm danger', 'sair da conta');
+      off.addEventListener('click', async () => {
+        if (!confirm('Desconectar a conta do Whering? Pra apagar/adicionar de novo vai precisar entrar de novo.')) return;
+        try {
+          await whPost('/logout', {});
+          WH.status = '✓ conta desconectada'; WH.statusOk = true;
+        } catch (e) { WH.status = '⚠️ ' + e.message; WH.statusOk = false; }
+        WH.loaded = false; whRender();
+      });
+      acts.appendChild(off);
     }
     const syncBtn = el('button', 'btn-sm', WH.busy === 'sync' ? 'sincronizando…' : '↻ sincronizar Whering');
     syncBtn.disabled = !!WH.busy;
@@ -3212,6 +3279,7 @@
     head.appendChild(acts);
     if (WH.status) head.appendChild(el('div', 'banner' + (WH.statusOk ? ' ok' : ''), esc(WH.status)));
     main.appendChild(head);
+    if (!auth.connected) main.appendChild(whLoginCard());
 
     if (WH.open) {
       const p = (d.pieces || []).find((x) => x.id === WH.open);

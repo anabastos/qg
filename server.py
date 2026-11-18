@@ -49,8 +49,6 @@ import whering as wh_mod  # noqa: E402
 WEB = os.path.join(HERE, "web")
 BRT = timezone(timedelta(hours=-3))
 COOKIE = "qg_sid"
-WH_STATE = "wh:"          # prefixo de state do OAuth que serve só pro Whering
-WH_SCOPES = "openid email profile"
 
 CFG = auth.load_config()
 BASE = auth.base_path(CFG)
@@ -256,19 +254,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/auth/callback":
             return self.auth_callback()
 
-        if path == "/auth/whering":
-            # mesmo redirect_uri (o único registrado no Console): o que muda é o
-            # state com prefixo "wh:" e o escopo, que aqui é só identidade.
-            if not self._session_email():
-                return self._redirect(f"{BASE}/login")
-            try:
-                url = auth.authorize_url(WH_STATE + auth.state_token(),
-                                         scope=WH_SCOPES, prompt="select_account",
-                                         login_hint="")
-            except Exception as exc:  # noqa: BLE001
-                return self._send(400, f"Google sem cliente OAuth configurado: {esc(str(exc))}".encode())
-            return self._redirect(url)
-
         if path in ("/login", "/login/"):
             return self._send(200, self.login_page().encode(), "text/html; charset=utf-8")
 
@@ -302,6 +287,13 @@ class Handler(BaseHTTPRequestHandler):
             if not snap:
                 start_refresh("primeira carga")
                 return self._json({"ok": False, "pending": True, "message": "montando o primeiro snapshot…"}, 503)
+            # O todo vive fora do snapshot: o arquivo muda pelo app (add/mover/bloquear)
+            # e pelo Hermes, e esperar o refresh de 30 min fazia as tarefas novas
+            # "sumirem" no reload. Ler direto do arquivo em toda chamada (é 1 KB).
+            try:
+                snap["todos"] = collector.build_todos()
+            except Exception as exc:  # noqa: BLE001
+                log(f"todo live falhou: {exc}")
             return self._json(snap)
 
         if path == "/api/session":
@@ -468,18 +460,10 @@ class Handler(BaseHTTPRequestHandler):
         err = (qs.get("error") or [""])[0]
         if err:
             return self._send(400, f"Google devolveu erro: {esc(err)}".encode())
-        # o login do Whering reaproveita este callback (é o único redirect registrado):
-        # o prefixo do state diz que o token é pra lá, não pra agenda.
-        want_wh = state.startswith(WH_STATE)
-        if want_wh:
-            state = state[len(WH_STATE):]
         if not auth.state_ok(state):
             return self._send(400, b"state invalido ou expirado (tente de novo)")
         if not code:
             return self._send(400, b"sem code")
-
-        if want_wh:
-            return self.whering_callback(code)
 
         try:
             tokens = auth.exchange_code(code)
@@ -505,27 +489,6 @@ class Handler(BaseHTTPRequestHandler):
         log(f"login OK: {email}")
         start_refresh("login")
         return self._redirect(f"{BASE}/", cookie=self._session_cookie(email))
-
-    def whering_callback(self, code: str) -> None:
-        """Volta do consent do Google: vira token do Firebase da conta Whering."""
-        back = f"{BASE}/?tab=guardaroupa"
-        try:
-            tokens = auth.exchange_code(code, store=False)
-        except Exception as exc:  # noqa: BLE001
-            log(f"whering: exchange falhou ({exc})")
-            return self._redirect(back + "&wh=erro&m=" + quote(
-                f"falha ao falar com o Google: {exc}"[:220]))
-        idt = tokens.get("id_token") or ""
-        if not idt:
-            return self._redirect(back + "&wh=erro&m=" + quote(
-                "o Google não devolveu id_token — tente de novo"))
-        try:
-            out = wh_mod.connect_google(idt)
-        except Exception as exc:  # noqa: BLE001
-            log(f"whering: login recusado ({exc})")
-            return self._redirect(back + "&wh=erro&m=" + quote(str(exc)[:220]))
-        log(f"whering: conta conectada ({out.get('email','')})")
-        return self._redirect(back + "&wh=ok")
 
     # ---------------------------------------------------------------- todo edit
     def todo_toggle(self, body: dict) -> None:
@@ -1012,7 +975,8 @@ document.getElementById('f').addEventListener('submit', async (ev) => {{
         self._send(200, html.encode(), "text/html; charset=utf-8", headers={
             "Content-Security-Policy":
                 "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; "
+                "script-src 'self' 'unsafe-inline'; base-uri 'none'; "
+                "connect-src 'self' https://identitytoolkit.googleapis.com; "
                 "form-action 'self'"})
 
     # ------------------------------------------------------------------ static
@@ -1173,6 +1137,13 @@ document.getElementById('f').addEventListener('submit', async (ev) => {{
                 log(f"whering: sync ok ({out.get('total')} peças)")
                 return self._json({"ok": True, **out, **wh_mod.meta(),
                                    "auth": wh_mod.login_state()})
+            if path == "/api/whering/login":
+                out = wh_mod.connect_session(str(body.get("refresh_token") or ""))
+                log(f"whering: sessão conectada ({out.get('email', '')})")
+                return self._json({"ok": True, **out, "auth": wh_mod.login_state()})
+            if path == "/api/whering/logout":
+                wh_mod.disconnect()
+                return self._json({"ok": True, "auth": wh_mod.login_state()})
             if path == "/api/whering/delete":
                 pid = str(body.get("id") or "")
                 out = wh_mod.delete_piece(pid)
