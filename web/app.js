@@ -118,6 +118,7 @@
     if (!STATE) return;
     $('#dateSub').textContent = STATE.date_short + ' · ' + STATE.clock;
     if (TAB === 'eventos' && EV.mounted && EV.loaded) return;   // nao zera o que esta sendo digitado
+    if (TAB === 'tabs' && SH.mounted && SH.loaded) return;
     const main = $('#main');
     main.innerHTML = '';
     const warn = (STATE.errors || []).filter((e) => e.section !== 'rotas'
@@ -129,7 +130,7 @@
     const view = {
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
       tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
-      eventos: renderEventos,
+      eventos: renderEventos, tabs: renderTabs,
     }[TAB];
     view(main);
     $('#footer').textContent = 'QG · dados de ' + (STATE.generated_at || '').slice(11, 16) +
@@ -1155,6 +1156,384 @@
     return card;
   }
 
+  // -------------------------------------------------------------- Tabs/Sheets
+  const SH = { entries: [], tags: {}, cats: ['instrumento', 'dificuldade', 'outras'],
+               sel: {}, pending: [], edit: '', draft: { title: '', artist: '', url: '',
+               note: '', pdf: '', pdfName: '' }, q: '', status: '',
+               loaded: false, loading: false, mounted: false, busy: false };
+
+  function shNorm(s) {
+    return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  }
+
+  async function shApi(path, payload) {
+    const opts = payload === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    };
+    const res = await fetch(API + '/sheets' + path, opts);
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
+  function shTake(data) {
+    if (!data) return;
+    if (data.entries) SH.entries = data.entries;
+    if (data.tags) SH.tags = data.tags;
+    if (data.categorias) SH.cats = data.categorias;
+  }
+
+  async function shLoad() { shTake(await shApi('')); }
+
+  function shRender() {
+    if (TAB !== 'tabs') return;
+    const main = $('#main');
+    main.innerHTML = '';
+    renderTabs(main);
+  }
+
+  function shSelected() {
+    const out = [];
+    SH.cats.forEach((c) => { (SH.sel[c] || []).forEach((t) => out.push(shNorm(t))); });
+    return out;
+  }
+
+  function shMatches(entry) {
+    // OU dentro da categoria, E entre categorias
+    for (const cat of SH.cats) {
+      const picked = (SH.sel[cat] || []).map(shNorm);
+      if (!picked.length) continue;
+      const mine = (entry.tags || []).map(shNorm);
+      if (!picked.some((t) => mine.indexOf(t) >= 0)) return false;
+    }
+    if (SH.q) {
+      const hay = shNorm([entry.title, entry.artist, entry.note, (entry.tags || []).join(' ')].join(' '));
+      if (hay.indexOf(shNorm(SH.q)) < 0) return false;
+    }
+    return true;
+  }
+
+  function renderTabs(main) {
+    SH.mounted = true;
+    if (!SH.loaded && !SH.loading) {
+      SH.loading = true;
+      shLoad().then(() => { SH.loaded = true; SH.loading = false; shRender(); })
+        .catch((e) => {
+          SH.loading = false;
+          main.innerHTML = '';
+          main.appendChild(el('div', 'banner', '⚠️ ' + esc(e.message || String(e))));
+        });
+    }
+    if (!SH.loaded) {
+      main.appendChild(el('div', 'card',
+        '<div class="skel" style="width:40%"></div><div class="skel" style="width:70%"></div>'));
+      return;
+    }
+    if (SH.status) main.appendChild(el('div', 'banner ok', esc(SH.status)));
+    main.appendChild(shFilterCard());
+    main.appendChild(shNewCard());
+    main.appendChild(shListCard());
+  }
+
+  function shFilterCard() {
+    const card = el('div', 'card');
+    const top = el('div', 'row spread wrap');
+    top.appendChild(el('h3', '', '🔎 Filtros'));
+    const has = shSelected().length > 0 || SH.q;
+    if (has) {
+      const clear = el('button', 'btn-sm', 'limpar');
+      clear.addEventListener('click', () => {
+        SH.sel = {}; SH.q = ''; SH.status = ''; shRender();
+      });
+      top.appendChild(clear);
+    }
+    card.appendChild(top);
+
+    SH.cats.forEach((cat) => {
+      const row = el('div', 'sh-tagrow');
+      row.appendChild(el('span', 'field-label', cat));
+      const chips = el('div', 'row wrap ev-chips');
+      (SH.tags[cat] || []).forEach((tag) => {
+        const on = (SH.sel[cat] || []).some((t) => shNorm(t) === shNorm(tag));
+        const c = el('button', 'chip toggle' + (on ? ' on' : ''), esc(tag));
+        c.type = 'button';
+        c.addEventListener('click', () => {
+          SH.sel[cat] = SH.sel[cat] || [];
+          const k = shNorm(tag);
+          if (on) SH.sel[cat] = SH.sel[cat].filter((t) => shNorm(t) !== k);
+          else SH.sel[cat].push(tag);
+          SH.status = '';
+          shRender();
+        });
+        chips.appendChild(c);
+      });
+      if (!(SH.tags[cat] || []).length) chips.appendChild(el('span', 'tiny dim', 'sem tags ainda'));
+      row.appendChild(chips);
+      card.appendChild(row);
+    });
+
+    const search = evInput('text', SH.q, 'buscar por título, artista, nota…');
+    search.className = 'sh-search';
+    search.addEventListener('input', () => { SH.q = search.value; shRenderListOnly(); });
+    card.appendChild(evField('Busca', search, 'wide'));
+    return card;
+  }
+
+  function shRenderListOnly() {
+    const box = $('#shList');
+    if (!box) return;
+    box.innerHTML = '';
+    const list = SH.entries.filter(shMatches);
+    if (!list.length) box.appendChild(el('div', 'empty', 'Nada com esses filtros.'));
+    list.forEach((entry) => box.appendChild(shRow(entry)));
+    const count = $('#shCount');
+    if (count) count.textContent = list.length + ' de ' + SH.entries.length;
+  }
+
+  function shTogglePending(tag) {
+    const k = shNorm(tag);
+    if (SH.pending.some((t) => shNorm(t) === k)) SH.pending = SH.pending.filter((t) => shNorm(t) !== k);
+    else SH.pending.push(tag);
+  }
+
+  function shNewCard() {
+    const card = el('div', 'card');
+    card.appendChild(el('h3', '', '➕ Nova tab / sheet'));
+    const form = el('div', 'ev-form');
+    const t = evInput('text', SH.draft.title, 'ex.: Creep');
+    const a = evInput('text', SH.draft.artist, 'ex.: Radiohead');
+    const u = evInput('text', SH.draft.url, 'https://… (cifra, songsterr, ultimate guitar)');
+    const n = evInput('text', SH.draft.note, 'ex.: afinação meio tom abaixo');
+    t.addEventListener('input', () => { SH.draft.title = t.value; });
+    a.addEventListener('input', () => { SH.draft.artist = a.value; });
+    u.addEventListener('input', () => { SH.draft.url = u.value; });
+    n.addEventListener('input', () => { SH.draft.note = n.value; });
+    form.appendChild(evField('Título', t));
+    form.appendChild(evField('Artista', a));
+    form.appendChild(evField('Link', u, 'wide'));
+    form.appendChild(evField('Nota', n, 'wide'));
+    card.appendChild(form);
+
+    const pdfRow = el('div', 'row wrap');
+    const file = document.createElement('input');
+    file.type = 'file';
+    file.accept = 'application/pdf,.pdf';
+    file.className = 'ev-file';
+    file.addEventListener('change', () => {
+      const f = (file.files || [])[0];
+      if (!f) { SH.draft.pdf = ''; SH.draft.pdfName = ''; return; }
+      if (f.size > 60 * 1024 * 1024) { SH.status = '⚠️ PDF passa de 60 MB'; shRender(); return; }
+      const r = new FileReader();
+      r.onload = () => {
+        SH.draft.pdf = r.result;
+        SH.draft.pdfName = f.name;
+        SH.status = '📄 ' + f.name + ' pronto pra anexar';
+        shRender();
+      };
+      r.readAsDataURL(f);
+    });
+    pdfRow.appendChild(evField('ou anexar PDF', file, 'wide'));
+    card.appendChild(pdfRow);
+    if (SH.draft.pdfName) {
+      card.appendChild(el('div', 'tiny', '📄 ' + esc(SH.draft.pdfName) +
+        ' <a href="#" id="shDropPdf">remover</a>'));
+      setTimeout(() => {
+        const drop = $('#shDropPdf');
+        if (drop) drop.addEventListener('click', (e) => {
+          e.preventDefault();
+          SH.draft.pdf = ''; SH.draft.pdfName = ''; shRender();
+        });
+      }, 0);
+    }
+
+    const tagRow = el('div', 'row wrap ev-chips');
+    tagRow.appendChild(el('span', 'field-label', 'tags'));
+    SH.cats.forEach((cat) => {
+      (SH.tags[cat] || []).forEach((tag) => {
+        const on = SH.pending.some((x) => shNorm(x) === shNorm(tag));
+        const c = el('button', 'chip toggle' + (on ? ' on' : ''), esc(tag));
+        c.type = 'button';
+        c.addEventListener('click', () => { shTogglePending(tag); shRender(); });
+        tagRow.appendChild(c);
+      });
+    });
+    card.appendChild(tagRow);
+
+    const addRow = el('div', 'row wrap ev-actions');
+    const nt = evInput('text', '', 'nova tag');
+    nt.className = 'sh-newtag';
+    const ncat = document.createElement('select');
+    ['outras', 'instrumento', 'dificuldade'].forEach((cat) => {
+      const o = document.createElement('option');
+      o.value = cat; o.textContent = cat;
+      ncat.appendChild(o);
+    });
+    const addTag = el('button', 'btn-sm', '+ criar tag');
+    addTag.addEventListener('click', async () => {
+      if (!nt.value.trim()) return;
+      try {
+        const out = await shApi('/tag', { tag: nt.value.trim(), categoria: ncat.value });
+        shTake(out);
+        shTogglePending(out.tag);
+        SH.status = '✓ tag "' + out.tag + '" criada';
+      } catch (e) { SH.status = '⚠️ ' + e.message; }
+      shRender();
+    });
+    addRow.appendChild(nt);
+    addRow.appendChild(ncat);
+    addRow.appendChild(addTag);
+    card.appendChild(addRow);
+
+    const submit = el('div', 'row wrap ev-actions');
+    const btn = el('button', 'btn-neon', SH.busy ? 'salvando…' : 'Adicionar');
+    btn.disabled = SH.busy;
+    btn.addEventListener('click', async () => {
+      if (SH.busy) return;
+      if (!SH.draft.title.trim()) { SH.status = '⚠️ falta o título'; shRender(); return; }
+      if (!SH.draft.url.trim() && !SH.draft.pdf) { SH.status = '⚠️ manda um link ou um PDF'; shRender(); return; }
+      SH.busy = true;
+      try {
+        const out = await shApi('/create', {
+          title: SH.draft.title.trim(), artist: SH.draft.artist.trim(),
+          url: SH.draft.url.trim(), note: SH.draft.note.trim(),
+          tags: SH.pending, data: SH.draft.pdf, filename: SH.draft.pdfName,
+        });
+        shTake(out);
+        SH.draft = { title: '', artist: '', url: '', note: '', pdf: '', pdfName: '' };
+        SH.pending = [];
+        SH.status = '✓ adicionado';
+      } catch (e) { SH.status = '⚠️ ' + e.message; }
+      SH.busy = false;
+      shRender();
+    });
+    submit.appendChild(btn);
+    submit.appendChild(el('span', 'tiny dim', 'link ou PDF · tags opcionais'));
+    card.appendChild(submit);
+    return card;
+  }
+
+  function shRow(entry) {
+    const wrap = el('div', 'item sh-item');
+    const what = el('div', 'what');
+    const title = (entry.title || '') + (entry.artist ? ' — ' + entry.artist : '');
+    what.appendChild(el('b', '', esc(title)));
+    const meta = [];
+    if (entry.kind === 'pdf') meta.push('📄 PDF no NAS');
+    if (entry.url) meta.push(entry.kind === 'pdf' ? '🔗 fonte' : '🔗 link');
+    if (entry.note) meta.push(entry.note);
+    what.appendChild(el('div', 'meta', esc(meta.join(' · '))));
+    if ((entry.tags || []).length) {
+      const trow = el('div', 'row wrap sh-tags');
+      entry.tags.forEach((tag) => trow.appendChild(evChip(tag, 'moss')));
+      what.appendChild(trow);
+    }
+    wrap.appendChild(what);
+
+    const actions = el('div', 'row wrap sh-actions');
+    if (entry.kind === 'pdf' || entry.file) {
+      const p = el('a', 'btn-sm', 'abrir PDF');
+      p.href = BASE + '/api/sheets/pdf/' + encodeURIComponent(entry.id);
+      p.target = '_blank'; p.rel = 'noreferrer';
+      actions.appendChild(p);
+    }
+    if (entry.url) {
+      const l = el('a', 'btn-sm', 'abrir link');
+      l.href = entry.url; l.target = '_blank'; l.rel = 'noreferrer';
+      actions.appendChild(l);
+    }
+    const ed = el('button', 'btn-sm', SH.edit === entry.id ? 'fechar' : 'editar');
+    ed.addEventListener('click', () => { SH.edit = SH.edit === entry.id ? '' : entry.id; shRender(); });
+    actions.appendChild(ed);
+    const del = el('button', 'btn-x', '×');
+    del.title = 'apagar';
+    del.addEventListener('click', async () => {
+      if (!window.confirm('Apagar "' + entry.title + '"?')) return;
+      try {
+        const out = await shApi('/delete', { id: entry.id });
+        shTake(out);
+        SH.status = '✓ apagado';
+      } catch (e) { SH.status = '⚠️ ' + e.message; }
+      shRender();
+    });
+    actions.appendChild(del);
+    wrap.appendChild(actions);
+
+    if (SH.edit === entry.id) {
+      const box = el('div', 'sh-edit');
+      const f = el('div', 'ev-form');
+      const t = evInput('text', entry.title, null);
+      const a = evInput('text', entry.artist, null);
+      const u = evInput('text', entry.url, null);
+      const n = evInput('text', entry.note, null);
+      f.appendChild(evField('Título', t));
+      f.appendChild(evField('Artista', a));
+      f.appendChild(evField('Link', u, 'wide'));
+      f.appendChild(evField('Nota', n, 'wide'));
+      box.appendChild(f);
+
+      const tags = (entry.tags || []).slice();
+      const row = el('div', 'row wrap ev-chips');
+      row.appendChild(el('span', 'field-label', 'tags'));
+      SH.cats.forEach((cat) => {
+        (SH.tags[cat] || []).forEach((tag) => {
+          const on = tags.some((x) => shNorm(x) === shNorm(tag));
+          const c = el('button', 'chip toggle' + (on ? ' on' : ''), esc(tag));
+          c.type = 'button';
+          c.addEventListener('click', async () => {
+            const k = shNorm(tag);
+            const next = on ? tags.filter((x) => shNorm(x) !== k) : tags.concat([tag]);
+            try {
+              const out = await shApi('/update', { id: entry.id, tags: next });
+              shTake(out); SH.status = '✓ tags salvas';
+            } catch (e) { SH.status = '⚠️ ' + e.message; }
+            shRender();
+          });
+          row.appendChild(c);
+        });
+      });
+      box.appendChild(row);
+
+      const save = el('button', 'btn-sm', 'salvar');
+      save.addEventListener('click', async () => {
+        try {
+          const out = await shApi('/update', { id: entry.id, title: t.value,
+            artist: a.value, url: u.value, note: n.value });
+          shTake(out); SH.status = '✓ salvo'; SH.edit = '';
+        } catch (e) { SH.status = '⚠️ ' + e.message; }
+        shRender();
+      });
+      box.appendChild(save);
+      wrap.appendChild(box);
+    }
+    return wrap;
+  }
+
+  function shListCard() {
+    const card = el('div', 'card');
+    const top = el('div', 'row spread wrap');
+    top.appendChild(el('h3', '', '🎸 Tabs e sheets'));
+    const count = el('span', 'tiny dim');
+    count.id = 'shCount';
+    top.appendChild(count);
+    card.appendChild(top);
+
+    const box = el('div', 'list');
+    box.id = 'shList';
+    const list = SH.entries.filter(shMatches);
+    if (!list.length) {
+      box.appendChild(el('div', 'empty', SH.entries.length
+        ? 'Nada com esses filtros.' : 'Nada cadastrado ainda.'));
+    }
+    list.forEach((entry) => box.appendChild(shRow(entry)));
+    count.textContent = list.length + ' de ' + SH.entries.length;
+    card.appendChild(box);
+    return card;
+  }
+
   // --------------------------------------------------------------------- boot
   $('#tabs').addEventListener('click', (ev) => {
     const b = ev.target.closest('.tab');
@@ -1162,6 +1541,8 @@
     TAB = b.dataset.tab;
     if (TAB !== 'eventos') { EV.mounted = false; }
     else { EV.loaded = false; EV.loading = false; }   // volta na aba = busca de novo
+    if (TAB !== 'tabs') { SH.mounted = false; }
+    else { SH.loaded = false; SH.loading = false; }
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === b));
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });

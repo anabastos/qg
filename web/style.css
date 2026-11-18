@@ -329,3 +329,14 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
   font-size: 13.5px; line-height: 1.6; }
 .ev-ref .chip { white-space: nowrap; }
 .ev-danger { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* ---------------------------------------------------------------- tabs/sheets */
+.sh-tagrow { display: flex; align-items: baseline; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
+.sh-tagrow .field-label { flex: none; min-width: 92px; }
+.sh-search { width: 100%; }
+.sh-item { align-items: flex-start; flex-wrap: wrap; }
+.sh-item .sh-tags { gap: 6px; margin-top: 6px; }
+.sh-item .sh-tags .chip { font-size: 11px; padding: 2px 8px; }
+.sh-actions { gap: 8px; margin-left: auto; }
+.sh-edit { width: 100%; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sh-newtag { max-width: 180px; }

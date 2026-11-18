@@ -40,6 +40,8 @@ if HERE not in sys.path:
 import auth  # noqa: E402
 import collector  # noqa: E402
 import events as events_mod  # noqa: E402
+import sheets as sheets_mod  # noqa: E402
+import mediakit as mk_mod  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 BRT = timezone(timedelta(hours=-3))
@@ -136,7 +138,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (headers or {}):
+            self.send_header("Cache-Control", "no-store")
         if cookie:
             self.send_header("Set-Cookie", cookie)
         for k, v in (headers or {}).items():
@@ -246,6 +249,13 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/static/"):
             return self.serve_static(path[len("/static/"):])
 
+        # ------------------------------------------------- mídia kit (público)
+        # O site anabastos.me/dj consome daqui: nada disso exige sessão.
+        if path == "/mediakit/manifest.json":
+            return self.mk_manifest()
+        if path.startswith("/mediakit/file/") or path.startswith("/mediakit/thumb/"):
+            return self.mk_public_file(path)
+
         email = self._session_email()
         if not email:
             return self._redirect(f"{BASE}/login")
@@ -264,6 +274,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/session":
             return self._json({"email": email, "auth": auth.status()})
 
+        if path == "/api/mediakit":
+            return self._json({"ok": True, **mk_mod.list_public()})
+
         if path == "/api/events":
             return self._json({"ok": True, "events": events_mod.load_all(),
                                "calendar": events_mod.calendar_state(),
@@ -275,6 +288,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/events/media/"):
             eid, _, fname = path[len("/api/events/media/"):].partition("/")
             return self.event_media(eid, fname)
+
+        if path == "/api/sheets":
+            return self._json({"ok": True, **sheets_mod.list_all()})
+
+        if path.startswith("/api/sheets/pdf/"):
+            return self.sheet_pdf(path[len("/api/sheets/pdf/"):])
 
         if path == "/logout":
             return self._redirect(f"{BASE}/login", cookie=self._clear_cookie())
@@ -328,6 +347,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if path.startswith("/api/events"):
             return self.events_post(path, body)
+
+        if path.startswith("/api/sheets"):
+            return self.sheets_post(path, body)
+
+        if path.startswith("/api/mediakit"):
+            return self.mk_post(path, body)
 
         return self._json({"ok": False, "error": "rota desconhecida"}, 404)
 
@@ -481,6 +506,40 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": str(exc)}, 502)
         return self._json({"ok": False, "error": "rota de evento desconhecida"}, 404)
 
+    # ------------------------------------------------------------------ abas/tabs
+    def sheet_pdf(self, eid: str) -> None:
+        from urllib.parse import unquote
+        try:
+            path = sheets_mod.pdf_path(unquote(eid).split("?")[0])
+        except ValueError as exc:
+            return self._send(404, str(exc).encode())
+        with open(path, "rb") as fh:
+            data = fh.read()
+        self._send(200, data, "application/pdf",
+                   headers={"Content-Disposition": f"inline; filename=\"{os.path.basename(path)}\""})
+
+    def sheets_post(self, path: str, body: dict) -> None:
+        try:
+            if path == "/api/sheets/create":
+                entry = sheets_mod.create(body)
+                return self._json({"ok": True, "entry": entry, **sheets_mod.list_all()})
+            if path == "/api/sheets/update":
+                entry = sheets_mod.update(str(body.get("id") or ""), body)
+                return self._json({"ok": True, "entry": entry, **sheets_mod.list_all()})
+            if path == "/api/sheets/delete":
+                sheets_mod.delete(str(body.get("id") or ""))
+                return self._json({"ok": True, **sheets_mod.list_all()})
+            if path == "/api/sheets/tag":
+                out = sheets_mod.add_tag(str(body.get("categoria") or "outras"),
+                                         str(body.get("tag") or ""))
+                return self._json({"ok": True, **out})
+            if path == "/api/sheets/tag/delete":
+                out = sheets_mod.remove_tag(str(body.get("tag") or ""))
+                return self._json({"ok": True, **out})
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        return self._json({"ok": False, "error": "rota de tabs desconhecida"}, 404)
+
     # ------------------------------------------------------------------ static
     def serve_static(self, rel: str) -> None:
         rel = rel.split("?")[0]
@@ -498,6 +557,121 @@ class Handler(BaseHTTPRequestHandler):
                    "connect-src 'self'; base-uri 'none'; form-action 'self'"} \
             if safe.endswith(".html") else None
         self._send(200, data, ctype, headers=headers)
+
+
+    # ------------------------------------------------------------- mídia kit
+    def _send_file(self, path: str, ctype: str, cache: str = "public, max-age=86400",
+                   download_name: str | None = None) -> None:
+        """Serve arquivo com Range (vídeo grande precisa disso pra dar seek)."""
+        size = os.path.getsize(path)
+        start, end, code = 0, size - 1, 200
+        rng = self.headers.get("Range", "")
+        if rng.startswith("bytes="):
+            part = rng.split("=", 1)[1].split(",")[0]
+            a, _, b = part.partition("-")
+            try:
+                if a.strip():
+                    start = int(a)
+                    if b.strip():
+                        end = min(int(b), size - 1)
+                elif b.strip():
+                    start = max(size - int(b), 0)
+                if start <= end:
+                    code = 206
+                else:
+                    start, end = 0, size - 1
+            except ValueError:
+                start, end = 0, size - 1
+        length = max(end - start + 1, 0)
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", cache)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        if download_name:
+            self.send_header("Content-Disposition",
+                             f'inline; filename="{download_name}"')
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as fh:
+            fh.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = fh.read(min(256 * 1024, remaining))
+                if not chunk:
+                    break
+                try:
+                    self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                remaining -= len(chunk)
+
+    def mk_manifest(self) -> None:
+        base = (CFG.get("public_url") or "").rstrip("/")
+        data = mk_mod.manifest((base + "/mediakit") if base else "/mediakit")
+        body = json.dumps(data, ensure_ascii=False).encode()
+        self._send(200, body, "application/json; charset=utf-8",
+                   headers={"Cache-Control": "public, max-age=60",
+                            "Access-Control-Allow-Origin": "*"})
+
+    def mk_public_file(self, path: str) -> None:
+        from urllib.parse import unquote
+        kind, _, rest = path[len("/mediakit/"):].partition("/")
+        item_id = unquote(rest.split("?")[0]).strip("/")
+        item = mk_mod.get(item_id) if mk_mod._id_ok(item_id) else None
+        if not item:
+            return self._send(404, b"nao encontrado")
+        target = mk_mod.thumb_path(item) if kind == "thumb" else None
+        if not target:
+            try:
+                target = mk_mod.abs_path(item)
+            except ValueError:
+                return self._send(404, b"nao encontrado")
+        if not os.path.isfile(target):
+            return self._send(404, b"nao encontrado")
+        ctype = mimetypes.guess_type(target)[0] or "application/octet-stream"
+        if target.lower().endswith(".svg"):
+            ctype = "image/svg+xml"
+        self._send_file(target, ctype,
+                        cache="public, max-age=604800" if kind == "thumb"
+                        else "public, max-age=86400")
+
+    def mk_post(self, path: str, body: dict) -> None:
+        try:
+            if path == "/api/mediakit/upload":
+                out = mk_mod.upload(str(body.get("category") or ""),
+                                    str(body.get("filename") or ""),
+                                    str(body.get("data") or ""),
+                                    title=str(body.get("title") or ""))
+                log("mediakit: upload %s (%s)" % (out["item"]["id"],
+                                                  "duplicado" if out["duplicate"] else "novo"))
+                return self._json({"ok": True, **out, **mk_mod.list_public()})
+            if path == "/api/mediakit/update":
+                item = mk_mod.update(str(body.get("id") or ""), body)
+                return self._json({"ok": True, "item": item, **mk_mod.list_public()})
+            if path == "/api/mediakit/delete":
+                out = mk_mod.delete(str(body.get("id") or ""))
+                log("mediakit: removido %s → %s" % (out["deleted"], out["trash"]))
+                return self._json({"ok": True, **out, **mk_mod.list_public()})
+            if path == "/api/mediakit/scan":
+                out = mk_mod.scan()
+                log("mediakit: scan +%d, %d duplicado(s)" % (len(out["added"]),
+                                                             len(out["duplicates"])))
+                return self._json({"ok": True, **out, **mk_mod.list_public()})
+            if path == "/api/mediakit/rethumbs":
+                out = mk_mod.rethumbs()
+                return self._json({"ok": True, **out, **mk_mod.list_public()})
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        except Exception as exc:  # noqa: BLE001
+            log("ERRO mediakit " + traceback.format_exc())
+            return self._json({"ok": False, "error": str(exc)}, 500)
+        return self._json({"ok": False, "error": "rota de mídia kit desconhecida"}, 404)
 
 
 def main() -> None:
