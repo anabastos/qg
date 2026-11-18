@@ -167,8 +167,14 @@ class Handler(BaseHTTPRequestHandler):
                 return v
         return None
 
+    def _bearer(self) -> str | None:
+        raw = self.headers.get("Authorization") or ""
+        if not raw.lower().startswith("bearer "):
+            return None
+        return auth.read_api_token(raw.split(" ", 1)[1].strip())
+
     def _session_email(self) -> str | None:
-        return auth.read_session(self._cookie_value(COOKIE))
+        return auth.read_session(self._cookie_value(COOKIE)) or self._bearer()
 
     def _session_cookie(self, email: str) -> str:
         days = int(CFG.get("session_days", 30))
@@ -261,8 +267,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.mk_public_file(path)
 
 
+        email = self._session_email()
+        if not email:
+            return self._redirect(f"{BASE}/login")
+
         if path in ("/", ""):
-            return self.serve_static("index.html")
+            return self.serve_app(email)
 
         if path == "/api/state":
             maybe_refresh()
@@ -273,13 +283,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(snap)
 
         if path == "/api/session":
-            return self._json({"email": email, "auth": auth.status()})
+            return self._json({"email": email, "auth": auth.status(),
+                               "token": auth.make_api_token(email)})
+
+        if path == "/api/token":
+            return self._json({"ok": True, "token": auth.make_api_token(email)})
 
         if path in ("/setup", "/setup/"):
             if not (self._session_email() or auth.setup_token_ok(
                     parse_qs(urlparse(self.path).query).get("t", [""])[0])):
                 return self._redirect(f"{BASE}/login")
             return self.setup_page()
+
+        # arquivos (imagem de evento, PDF de tab): cookie OU token na query
+        if path.startswith("/api/events/media/"):
+            eid, _, fname = path[len("/api/events/media/"):].partition("/")
+            return self.event_media(eid, fname)
+        if path.startswith("/api/sheets/pdf/"):
+            return self.sheet_pdf(path[len("/api/sheets/pdf/"):])
 
         email = self._session_email()
         if not email:
@@ -296,9 +317,6 @@ class Handler(BaseHTTPRequestHandler):
                                                         "anabastos/anabastos.github.io"),
                                         "branch": CFG.get("site_branch", "master")}})
 
-        if path.startswith("/api/events/media/"):
-            eid, _, fname = path[len("/api/events/media/"):].partition("/")
-            return self.event_media(eid, fname)
 
         if path == "/api/sheets":
             return self._json({"ok": True, **sheets_mod.list_all()})
@@ -315,8 +333,6 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 return self._json({"ok": False, "error": str(exc)}, 404)
 
-        if path.startswith("/api/sheets/pdf/"):
-            return self.sheet_pdf(path[len("/api/sheets/pdf/"):])
 
         if path == "/logout":
             return self._redirect(f"{BASE}/login", cookie=self._clear_cookie())
@@ -482,8 +498,15 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"ok": True, "todos": todos})
 
     # ----------------------------------------------------------------- eventos
+    def _query_ok(self) -> bool:
+        """Token de API na query (?t=), pros <img>/<a> que não mandam header."""
+        token = (parse_qs(urlparse(self.path).query).get("t") or [""])[0]
+        return auth.read_api_token(token) is not None
+
     def event_media(self, eid: str, fname: str) -> None:
         from urllib.parse import unquote
+        if not (self._session_email() or self._query_ok()):
+            return self._json({"ok": False, "error": "sem sessão"}, 401)
         try:
             path = events_mod.media_path(eid, unquote(fname))
         except ValueError as exc:
@@ -538,6 +561,8 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------ abas/tabs
     def sheet_pdf(self, eid: str) -> None:
         from urllib.parse import unquote
+        if not (self._session_email() or self._query_ok()):
+            return self._json({"ok": False, "error": "sem sessão"}, 401)
         try:
             path = sheets_mod.pdf_path(unquote(eid).split("?")[0])
         except ValueError as exc:
@@ -686,6 +711,20 @@ document.getElementById('f').addEventListener('submit', async (ev) => {{
         except OSError as exc:
             return self._json({"ok": False, "error": f"não consegui salvar: {exc}"}, 500)
         return self._json({"ok": True, "client_id_tail": "…" + cid[-22:]})
+
+    def serve_app(self, email: str) -> None:
+        """index.html com o token de API injetado (o app guarda no localStorage)."""
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as fh:
+            html = fh.read()
+        token = auth.make_api_token(email)
+        inject = ('<script>window.QG_TOKEN=' + json.dumps(token) + ';</script>\n</head>')
+        if "</head>" in html:
+            html = html.replace("</head>", inject, 1)
+        self._send(200, html.encode(), "text/html; charset=utf-8", headers={
+            "Content-Security-Policy":
+                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; "
+                "form-action 'self'"})
 
     # ------------------------------------------------------------------ static
     def serve_static(self, rel: str) -> None:

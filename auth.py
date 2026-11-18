@@ -146,6 +146,32 @@ def read_session(cookie: str | None) -> str | None:
     return data.get("e")
 
 
+def make_api_token(email: str, days: int | None = None) -> str:
+    """Token de API pro localStorage do app (não depende de cookie)."""
+    days = days or int(load_config().get("session_days", 30))
+    payload = json.dumps({"e": email, "exp": int(time.time()) + days * 86400,
+                          "k": "api"}).encode()
+    body = _b64e(payload)
+    sig = hmac.new(session_secret(), b"api." + body.encode(), hashlib.sha256).hexdigest()
+    return f"{body}.{sig}"
+
+
+def read_api_token(token: str | None) -> str | None:
+    if not token or "." not in token:
+        return None
+    body, _, sig = token.rpartition(".")
+    expect = hmac.new(session_secret(), b"api." + body.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expect):
+        return None
+    try:
+        data = json.loads(_b64d(body))
+    except (ValueError, json.JSONDecodeError):
+        return None
+    if data.get("k") != "api" or int(data.get("exp", 0)) < time.time():
+        return None
+    return data.get("e")
+
+
 def check_access_key(candidate: str) -> bool:
     key = access_key()
     if not key or not candidate:

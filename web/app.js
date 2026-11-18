@@ -2,6 +2,35 @@
 (() => {
   const BASE = document.querySelector('script[src$="app.js"]').src.replace(/\/static\/app\.js.*$/, '');
   const API = BASE + '/api';
+
+  // ---- autenticação por token (localStorage), sem depender de cookie nas APIs
+  let QG_TOKEN = window.QG_TOKEN || '';
+  try {
+    if (!QG_TOKEN) QG_TOKEN = localStorage.getItem('qg_token') || '';
+    if (window.QG_TOKEN) localStorage.setItem('qg_token', window.QG_TOKEN);
+  } catch (e) { /* modo privado sem storage */ }
+  const _rawFetch = window.fetch.bind(window);
+  window.fetch = (url, opts) => {
+    const o = Object.assign({}, opts || {});
+    o.headers = Object.assign({}, (opts && opts.headers) || {});
+    if (QG_TOKEN) o.headers.Authorization = 'Bearer ' + QG_TOKEN;
+    return _rawFetch(url, o);
+  };
+  async function refreshToken() {
+    try {
+      const r = await _rawFetch(API + '/token', {
+        headers: QG_TOKEN ? { Authorization: 'Bearer ' + QG_TOKEN } : {},
+      });
+      if (!r.ok) return false;
+      const d = await r.json();
+      if (d && d.token) {
+        QG_TOKEN = d.token;
+        try { localStorage.setItem('qg_token', d.token); } catch (e) { /* noop */ }
+        return true;
+      }
+    } catch (e) { /* noop */ }
+    return false;
+  }
   const $ = (sel, root = document) => root.querySelector(sel);
   const el = (tag, cls, html) => {
     const n = document.createElement(tag);
@@ -92,7 +121,12 @@
 
   // ------------------------------------------------------------------- fetch
   async function fetchState() {
-    const res = await fetch(API + '/state', { headers: { 'Accept': 'application/json' } });
+    let res = await fetch(API + '/state', { headers: { 'Accept': 'application/json' } });
+    if (res.status === 401 || res.redirected) {
+      if (await refreshToken()) {
+        res = await fetch(API + '/state', { headers: { 'Accept': 'application/json' } });
+      }
+    }
     if (res.status === 401) { location.href = BASE + '/login'; return null; }
     const data = await res.json().catch(() => null);
     if (!data) return null;
@@ -844,7 +878,7 @@
 
   function evMediaUrl(ev, filename) {
     return BASE + '/api/events/media/' + encodeURIComponent(ev.id) + '/' +
-      encodeURIComponent(filename);
+      encodeURIComponent(filename) + (QG_TOKEN ? '?t=' + encodeURIComponent(QG_TOKEN) : '');
   }
 
   function evWhen(ev) {
@@ -1587,7 +1621,8 @@
     const actions = el('div', 'row wrap sh-actions');
     if (entry.kind === 'pdf' || entry.file) {
       const p = el('a', 'btn-sm', 'abrir PDF');
-      p.href = BASE + '/api/sheets/pdf/' + encodeURIComponent(entry.id);
+      p.href = BASE + '/api/sheets/pdf/' + encodeURIComponent(entry.id) +
+        (QG_TOKEN ? '?t=' + encodeURIComponent(QG_TOKEN) : '');
       p.target = '_blank'; p.rel = 'noreferrer';
       actions.appendChild(p);
     }
