@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 WA_FILE = os.environ.get("QG_WA_FILE", "/opt/data/whatsapp-inbox/messages.jsonl")
+MEDIA_DIR = os.environ.get("QG_WA_MEDIA_DIR", os.path.join(os.path.dirname(WA_FILE), "media"))
 BRT = timezone(timedelta(hours=-3))
 
 MAX_TEXT = 4000          # texto guardado por mensagem
@@ -78,7 +79,11 @@ def _add(rec: dict) -> None:
     text = rec.get("text") or ""
     if len(text) > MAX_TEXT:
         text = text[:MAX_TEXT] + "…"
-    c["msgs"].append([ts, 1 if from_me else 0, sender, kind, text])
+    if kind == "poll" and not text:
+        poll = rec.get("poll") or {}
+        bits = [poll.get("name") or ""] + list(poll.get("options") or [])
+        text = " — ".join(b for b in bits if b)
+    c["msgs"].append([ts, 1 if from_me else 0, sender, kind, text, rec.get("id") or ""])
     _state["total"] += 1
     _state["lines"] += 1
 
@@ -184,6 +189,52 @@ def _window(cut_ms: int) -> list[tuple[dict, list]]:
     return out
 
 
+MIME_BY_EXT = {
+    "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp",
+    "gif": "image/gif", "mp4": "video/mp4", "3gp": "video/3gpp", "mov": "video/quicktime",
+    "ogg": "audio/ogg", "mp3": "audio/mpeg", "m4a": "audio/mp4", "aac": "audio/aac",
+    "wav": "audio/wav", "pdf": "application/pdf",
+}
+MEDIA_KINDS = ("image", "video", "voice", "audio", "sticker", "document")
+MEDIA_EXTS = ("jpg", "jpeg", "png", "webp", "gif", "mp4", "3gp", "mov", "ogg", "mp3", "m4a", "aac", "wav", "pdf", "bin")
+
+
+def _safe_id(mid: str) -> str:
+    mid = (mid or "").strip()
+    if not mid or len(mid) > 120:
+        return ""
+    for ch in mid:
+        if not (ch.isalnum() or ch in "-_"):
+            return ""
+    return mid
+
+
+def media_path(mid: str) -> tuple[str, str] | None:
+    """(caminho, mime) da midia da mensagem `mid`, ou None. O bridge grava media/<id>.<ext>."""
+    safe = _safe_id(mid)
+    if not safe:
+        return None
+    for ext in MEDIA_EXTS:
+        p = os.path.join(MEDIA_DIR, f"{safe}.{ext}")
+        if os.path.exists(p):
+            return p, MIME_BY_EXT.get(ext, "application/octet-stream")
+    return None
+
+
+def media_file(mid: str) -> dict | None:
+    """Metadados da midia para a UI (URL autenticada por ?t=, mime e tamanho)."""
+    found = media_path(mid)
+    if not found:
+        return None
+    p, mime = found
+    try:
+        size = os.path.getsize(p)
+    except OSError:
+        return None
+    return {"url": f"/api/zap/media?id={_safe_id(mid)}", "mime": mime,
+            "ext": p.rsplit(".", 1)[-1].lower(), "bytes": size}
+
+
 # ------------------------------------------------------------------- API
 def chats(days: int = DEFAULT_DAYS, q: str = "", only: str = "all", limit: int = 250) -> dict:
     """Lista de conversas, da mais recente para a mais antiga."""
@@ -255,9 +306,15 @@ def thread(chat_id: str, limit: int = 120, before: int = 0) -> dict:
         msgs = msgs[:idx]
     limit = max(1, min(int(limit or 120), MAX_LIMIT))
     part = msgs[-limit:]
-    out = [{"ts": m[0], "me": bool(m[1]), "sender": m[2], "kind": m[3],
-            "text": m[4], "label": KIND_LABEL.get(m[3], "") if m[3] not in ("text", "other") else ""}
-           for m in part]
+    out = []
+    for m in part:
+        item = {"ts": m[0], "me": bool(m[1]), "sender": m[2], "kind": m[3],
+                "text": m[4], "label": KIND_LABEL.get(m[3], "") if m[3] not in ("text", "other") else "",
+                "id": m[5] if len(m) > 5 else ""}
+        found = media_file(item["id"]) if m[3] in MEDIA_KINDS else None
+        if found:
+            item["media"] = found
+        out.append(item)
     return {"ok": True,
             "chat": {"id": c["id"], "name": _name(c), "group": c["group"], "n": len(c["msgs"])},
             "messages": out, "has_more": len(msgs) > len(part),

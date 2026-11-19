@@ -1085,6 +1085,32 @@
       .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
   }
 
+  // mídia do WhatsApp: o bridge grava o arquivo em media/<id>.<ext> e o servidor
+  // serve em /api/zap/media?id=<id> (aceita ?t= porque <img>/<audio> não mandam header).
+  function zapMediaUrl(url) {
+    if (!url) return '';
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + encodeURIComponent(QG_TOKEN || '');
+  }
+
+  function zapMediaHtml(m) {
+    const md = m.media;
+    if (!md || !md.url) return '';
+    const src = esc(zapMediaUrl(md.url));
+    const mime = String(md.mime || '');
+    if (mime.indexOf('audio/') === 0) {
+      return `<audio class="zmedia-audio" controls preload="none" src="${src}"></audio>`;
+    }
+    if (mime.indexOf('video/') === 0) {
+      return `<video class="zmedia-video" controls preload="metadata" playsinline src="${src}"></video>`;
+    }
+    if (mime.indexOf('image/') === 0) {
+      const cls = m.kind === 'sticker' ? 'zmedia-img sticker' : 'zmedia-img';
+      return `<a href="${src}" target="_blank" rel="noopener"><img class="${cls}" loading="lazy" src="${src}" alt=""></a>`;
+    }
+    const kb = md.bytes ? ' · ' + Math.max(1, Math.round(md.bytes / 1024)) + ' KB' : '';
+    return `<a class="zmedia-doc" href="${src}" target="_blank" rel="noopener">📄 abrir arquivo${esc(kb)}</a>`;
+  }
+
   function zapInitials(name) {
     const s = String(name || '?');
     if (/^\+/.test(s)) return s.replace(/\D/g, '').slice(-2);   // telefone: pega os 2 últimos dígitos
@@ -1223,7 +1249,8 @@
       const who = (!m.me && ZAP.open.group && m.sender) ? `<div class="zmsg-who">${esc(m.sender)}</div>` : '';
       const tag = m.label ? `<div class="zmsg-tag">${esc(m.label)}</div>` : '';
       const text = m.text ? `<div class="zmsg-text">${zapFmt(m.text)}</div>` : '';
-      body.appendChild(el('div', 'zmsg' + (m.me ? ' me' : ''), `${who}${tag}<div class="zmsg-body">${text}</div>` +
+      const mediaEl = zapMediaHtml(m);
+      body.appendChild(el('div', 'zmsg' + (m.me ? ' me' : ''), `${who}${tag}<div class="zmsg-body">${mediaEl}${text}</div>` +
         `<div class="zmsg-hm">${zapHm(m.ts)}</div>`));
     }
     if (!ZAP.msgs.length && !ZAP.busy) body.appendChild(el('div', 'empty', 'Sem mensagens guardadas aqui.'));

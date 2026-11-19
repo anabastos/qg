@@ -267,6 +267,10 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/whering/thumb/"):
             return self.whering_img(path[len("/api/whering/thumb/"):], thumb=True)
 
+        # mídia do WhatsApp na aba Zap: <img>/<audio>/<video> também não mandam header
+        if path == "/api/zap/media":
+            return self.zap_media()
+
         # ------------------------------------------------- mídia kit (público)
         # O site anabastos.me/dj consome daqui: nada disso exige sessão.
         if path == "/mediakit/manifest.json":
@@ -787,6 +791,39 @@ class Handler(BaseHTTPRequestHandler):
         """Token de API na query (?t=), pros <img>/<a> que não mandam header."""
         token = (parse_qs(urlparse(self.path).query).get("t") or [""])[0]
         return auth.read_api_token(token) is not None
+
+    def _audio_for_ios(self, path: str, ctype: str) -> tuple[str, str]:
+        """OGG/Opus não toca no Safari: converte 1x pra m4a e cacheia ao lado do original."""
+        if not ctype.startswith("audio/") or not path.lower().endswith((".ogg", ".opus")):
+            return path, ctype
+        out = path.rsplit(".", 1)[0] + ".m4a"
+        if not os.path.exists(out):
+            tmp = out + ".tmp"
+            try:
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path,
+                                "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart",
+                                "-f", "mp4", tmp],
+                               check=True, timeout=90)
+                os.replace(tmp, out)
+            except Exception as exc:
+                log(f"zap: transcode de áudio falhou ({path}): {exc}")
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                return path, ctype
+        return out, "audio/mp4"
+
+    def zap_media(self) -> None:
+        """Mídia do WhatsApp (áudio, foto, sticker, vídeo, documento) por id da mensagem."""
+        if not (self._session_email() or self._query_ok()):
+            return self._json({"ok": False, "error": "sem sessão"}, 401)
+        mid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+        found = zap_mod.media_path(mid)
+        if not found:
+            return self._json({"ok": False, "error": "mídia não encontrada"}, 404)
+        path, ctype = self._audio_for_ios(*found)
+        self._send_file(path, ctype, cache="private, max-age=86400")
 
     def event_media(self, eid: str, fname: str) -> None:
         from urllib.parse import unquote
