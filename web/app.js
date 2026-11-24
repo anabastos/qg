@@ -899,8 +899,9 @@
         if (!groups.has(k)) groups.set(k, []);
         groups.get(k).push(t);
       }
-      const order = (todo.sections || []).filter((s) => groups.has(s));
-      if (groups.has('')) order.push('');
+      const order = [];
+      for (const s of (todo.sections || [])) if (!order.includes(s)) order.push(s);
+      for (const k of groups.keys()) if (!order.includes(k)) order.push(k);
       if (order.length <= 1) {
         const l = el('div', 'list');
         l.dataset.sec = order[0] || '';
@@ -921,6 +922,10 @@
           card.appendChild(sh);
           const l = el('div', 'list');
           l.dataset.sec = sec;
+          if (!list.length) {
+            l.classList.add('sec-empty');
+            l.appendChild(el('div', 'small dim', 'vazia — arraste uma tarefa pra cá'));
+          }
           for (const t of list) {
             const row = todoRow(t, true, true);
             attachTodoDrag(row, t);

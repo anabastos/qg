@@ -49,7 +49,10 @@ O `ana-todo.md` com marcar/desmarcar — o mesmo arquivo que o Hermes usa. Os t�
 caem em "outras". Marcar aqui já tira o item do lembrete do Hermes, que lê o mesmo
 arquivo.
 
-- **+** cria tarefa na seção escolhida (chips Hoje / Semana / Blocked).
+- **+** cria tarefa na seção escolhida (chips Hoje / Semana / Não prioritários / Blocked).
+- **Seção vazia continua na tela**: todo título `##` do arquivo aparece, mesmo sem item,
+  com um alvo tracejado ("arraste uma tarefa pra cá") — assim dá pra arrastar direto pra
+  uma seção nova em vez de adivinhar que ela existe.
 - **Arrastar** a tarefa muda a seção e a ordem: soltar em cima de outra linha insere
   antes/depois dela, soltar no título da seção joga pro fim. No celular o arrasto
   começa com long-press (250 ms).
