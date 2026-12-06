@@ -28,7 +28,7 @@ import auth
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WRITER_DIR = os.environ.get("QG_WRITER_DIR") or os.path.join(HERE, "data", "writer")
-ENV_FILE = "/opt/data/.env"
+ENV_FILE = os.environ.get("QG_ENV_FILE", "/opt/data/.env")
 BRT = timezone(timedelta(hours=-3))
 
 API_URL = "https://api.deepseek.com/chat/completions"
