@@ -27,9 +27,9 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("QG_CONFIG", os.path.join(HERE, "qg.config.json"))
-SECRETS_DIR = "/opt/data/secrets"
+SECRETS_DIR = os.environ.get("QG_SECRETS_DIR", "/opt/data/secrets")
 TOKEN_STORE = os.path.join(SECRETS_DIR, "qg-google-token.json")
-HERMES_TOKEN = "/opt/data/google_token.json"
+HERMES_TOKEN = os.environ.get("QG_HERMES_TOKEN", "/opt/data/google_token.json")
 SESSION_SECRET_FILE = os.path.join(SECRETS_DIR, "qg-session-secret")
 ACCESS_KEY_FILE = os.path.join(SECRETS_DIR, "qg-access-token")
 CLIENT_SECRET_FILE = os.path.join(SECRETS_DIR, "qg-google-client-secret")

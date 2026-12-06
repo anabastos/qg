@@ -32,13 +32,14 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import auth  # noqa: E402  (token do Google que o QG guarda)
-DATA_DIR = os.path.join(HERE, "data")
+DATA_DIR = os.environ.get("QG_DATA_DIR", os.path.join(HERE, "data"))
 SNAPSHOT = os.path.join(DATA_DIR, "snapshot.json")
-DAILY = "/opt/data/daily"
-HEALTH_SCRIPTS = "/opt/data/health/scripts"
-TODO_FILE = "/opt/data/tasks/ana-todo.md"
-CHECKED_DIR = "/opt/data/tasks/checked"
-WA_FILE = "/opt/data/whatsapp-inbox/messages.jsonl"
+DATA_ROOT = os.environ.get("QG_HERMES_DATA", "/opt/data")
+DAILY = os.environ.get("QG_DAILY_DIR", os.path.join(DATA_ROOT, "daily"))
+HEALTH_SCRIPTS = os.environ.get("QG_HEALTH_SCRIPTS", os.path.join(DATA_ROOT, "health", "scripts"))
+TODO_FILE = os.environ.get("QG_TODO_FILE", os.path.join(DATA_ROOT, "tasks", "ana-todo.md"))
+CHECKED_DIR = os.environ.get("QG_CHECKED_DIR", os.path.join(DATA_ROOT, "tasks", "checked"))
+WA_FILE = os.environ.get("QG_WA_FILE", os.path.join(DATA_ROOT, "whatsapp-inbox", "messages.jsonl"))
 
 BRT = timezone(timedelta(hours=-3))
 WEEKDAY_FULL = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira",
@@ -589,7 +590,8 @@ def build_todos() -> dict:
 # ------------------------------------------------------------------- e-mails
 def build_email(hours: float = EMAIL_HOURS) -> dict:
     try:
-        mod = _load_module("qg_email", "/opt/data/scripts/email_digest_window.py")
+        mod = _load_module("qg_email", os.environ.get(
+            "QG_EMAIL_SCRIPT", os.path.join(DATA_ROOT, "scripts", "email_digest_window.py")))
     except Exception as exc:  # noqa: BLE001
         fail("email", exc)
         return {"ok": False, "accounts": [], "items": []}

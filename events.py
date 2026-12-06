@@ -41,7 +41,8 @@ MAX_MEDIA_BYTES = 60 * 1024 * 1024          # 60 MB por arquivo
 MAX_PUBLISH_BYTES = 20 * 1024 * 1024        # vídeo/áudio grande fica só no NAS
 CAL_API = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 GH_API = "https://api.github.com"
-GH_TOKEN_FILE = "/opt/data/secrets/github-token"
+GH_TOKEN_FILE = os.environ.get("QG_GITHUB_TOKEN_FILE", os.path.join(
+    os.environ.get("QG_SECRETS_DIR", "/opt/data/secrets"), "github-token"))
 
 MESES = ["", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho",
          "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
