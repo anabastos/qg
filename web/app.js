@@ -2860,6 +2860,201 @@
   const MK = { cats: [], dir: '', updated: '', loaded: false, loading: false,
     status: '', busy: '', open: null };
 
+  // SoundCloud is kept separate from the NAS media kit: uploads go directly to
+  // SoundCloud while the existing media cards remain the source for the site.
+  const SC = { loaded: false, loading: false, connected: false, profile: null,
+    tracks: [], error: '', status: '', busy: false, configured: true };
+
+  async function scLoad(force) {
+    if (SC.loading || (SC.loaded && !force)) return;
+    SC.loading = true;
+    SC.error = '';
+    try {
+      const res = await fetch(API + '/soundcloud', { headers: { Accept: 'application/json' } });
+      const status = await res.json().catch(() => null);
+      if (!res.ok || !status || status.ok === false) {
+        throw new Error((status && status.error) || ('HTTP ' + res.status));
+      }
+      SC.connected = !!status.connected;
+      SC.configured = status.configured !== false;
+      SC.profile = null; SC.tracks = [];
+      if (SC.connected) {
+        const detailRes = await fetch(API + '/soundcloud/data', { headers: { Accept: 'application/json' } });
+        const data = await detailRes.json().catch(() => null);
+        if (!detailRes.ok || !data || data.ok === false) {
+          throw new Error((data && data.error) || ('HTTP ' + detailRes.status));
+        }
+        SC.connected = !!data.connected;
+        SC.profile = data.profile || null;
+        SC.tracks = Array.isArray(data.tracks) ? data.tracks : [];
+      }
+      SC.loaded = true;
+    } catch (e) {
+      SC.error = e.message || String(e);
+      SC.loaded = true;
+    } finally {
+      SC.loading = false;
+      mkRender();
+    }
+  }
+
+  async function scPost(path, body) {
+    const res = await fetch(API + '/soundcloud/' + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    return data;
+  }
+
+  const scCount = (n) => Number.isFinite(Number(n))
+    ? Number(n).toLocaleString('pt-BR') : '—';
+
+  function renderSoundCloud() {
+    const section = el('section', 'sc-section');
+    const head = el('div', 'row spread wrap');
+    head.appendChild(el('h3', '', '☁️ SoundCloud'));
+    section.appendChild(head);
+    section.appendChild(el('div', 'tiny dim',
+      'Conecte sua conta para enviar mixes e acompanhar os números que a API disponibiliza.'));
+
+    if (!SC.loaded && !SC.loading) scLoad(false);
+    if (SC.loading && !SC.loaded) {
+      section.appendChild(el('div', 'card sc-inner', 'carregando SoundCloud…'));
+      return section;
+    }
+    if (SC.error) {
+      const error = el('div', 'banner', '⚠️ ' + esc(SC.error));
+      const retry = el('button', 'btn-sm', 'tentar de novo');
+      retry.addEventListener('click', () => { SC.loaded = false; scLoad(true); });
+      error.appendChild(document.createTextNode(' ')); error.appendChild(retry);
+      section.appendChild(error);
+      return section;
+    }
+    if (!SC.connected) {
+      const card = el('div', 'card sc-inner');
+      card.appendChild(el('div', 'small muted', SC.configured
+        ? 'Conecte o SoundCloud para ver sua conta e enviar um mix.'
+        : 'SoundCloud ainda não está configurado no servidor.'));
+      if (!SC.configured) { section.appendChild(card); return section; }
+      const connect = el('a', 'btn-sm sc-connect', 'Conectar SoundCloud');
+      connect.href = BASE + '/soundcloud/connect';
+      card.appendChild(connect);
+      section.appendChild(card);
+      return section;
+    }
+
+    const profile = SC.profile || {};
+    const account = el('div', 'card sc-inner');
+    const accountRow = el('div', 'row spread wrap');
+    accountRow.appendChild(el('b', '', esc(profile.username || profile.full_name || 'Conta conectada')));
+    const disconnect = el('button', 'btn-sm', 'desconectar');
+    disconnect.disabled = SC.busy;
+    disconnect.addEventListener('click', async () => {
+      if (!confirm('Desconectar o SoundCloud deste app?')) return;
+      SC.busy = true; SC.status = 'desconectando…'; mkRender();
+      try {
+        await scPost('disconnect', {});
+        SC.connected = false; SC.profile = null; SC.tracks = [];
+        SC.status = 'SoundCloud desconectado.';
+      } catch (e) { SC.status = '⚠️ ' + e.message; }
+      SC.busy = false; mkRender();
+    });
+    accountRow.appendChild(disconnect); account.appendChild(accountRow);
+    const stats = el('div', 'sc-stats');
+    [['Seguidores', profile.followers_count], ['Faixas', profile.track_count],
+      ['Curtidas', profile.likes_count != null ? profile.likes_count : profile.public_favorites_count],
+      ['Reposts', profile.reposts_count]].forEach(([label, value]) => {
+      const item = el('div', 'sc-stat');
+      item.appendChild(el('span', 'tiny dim', label));
+      item.appendChild(el('b', '', scCount(value)));
+      stats.appendChild(item);
+    });
+    account.appendChild(stats);
+    account.appendChild(el('div', 'tiny dim',
+      'Contagens atuais da API; análises históricas detalhadas não estão disponíveis neste painel.'));
+    section.appendChild(account);
+
+    const upload = el('form', 'card sc-inner sc-upload');
+    upload.appendChild(el('h4', '', 'Enviar mix'));
+    const fields = el('div', 'sc-fields');
+    const title = document.createElement('input'); title.required = true; title.maxLength = 100;
+    title.placeholder = 'Título do mix'; title.setAttribute('aria-label', 'Título do mix');
+    const genre = document.createElement('input'); genre.placeholder = 'Gênero (opcional)';
+    genre.setAttribute('aria-label', 'Gênero');
+    const tags = document.createElement('input'); tags.placeholder = 'Tags separadas por espaço';
+    tags.setAttribute('aria-label', 'Tags');
+    const sharing = document.createElement('select');
+    [['public', 'Público'], ['private', 'Privado']].forEach(([value, label]) => {
+      const opt = document.createElement('option'); opt.value = value; opt.textContent = label;
+      sharing.appendChild(opt);
+    });
+    const description = document.createElement('textarea'); description.rows = 3;
+    description.placeholder = 'Descrição (opcional)'; description.setAttribute('aria-label', 'Descrição');
+    const file = document.createElement('input'); file.type = 'file';
+    file.accept = 'audio/*,.mp3,.wav,.aiff,.flac,.ogg,.aac,.m4a'; file.required = true;
+    fields.append(title, genre, tags, sharing, description, file);
+    upload.appendChild(fields);
+    const submit = el('button', 'btn-sm', SC.busy ? 'enviando…' : 'Enviar para o SoundCloud');
+    submit.type = 'submit'; submit.disabled = SC.busy;
+    upload.appendChild(submit);
+    if (SC.status) upload.appendChild(el('div', 'banner ' + (SC.status.startsWith('✓') ? 'ok' : ''), esc(SC.status)));
+    upload.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const selected = file.files && file.files[0];
+      if (!selected) { SC.status = 'Escolha um arquivo de áudio.'; mkRender(); return; }
+      const uploadMeta = { title: title.value.trim(), description: description.value,
+        genre: genre.value.trim(), tag_list: tags.value.trim(), sharing: sharing.value };
+      SC.busy = true; SC.status = 'preparando ' + selected.name + '…'; mkRender();
+      try {
+        SC.status = 'enviando para o SoundCloud…'; mkRender();
+        const params = new URLSearchParams({ ...uploadMeta, filename: selected.name });
+        const response = await fetch(API + '/soundcloud/upload?' + params.toString(), {
+          method: 'POST', headers: { 'Content-Type': selected.type || 'application/octet-stream' },
+          body: selected,
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result || result.ok === false) {
+          throw new Error((result && result.error) || ('HTTP ' + response.status));
+        }
+        SC.status = '✓ Mix enviado. O SoundCloud está processando o áudio.';
+        if (result.track) SC.tracks = [result.track].concat(SC.tracks.filter((t) =>
+          String(t.urn || t.id) !== String(result.track.urn || result.track.id)));
+        SC.loaded = true;
+      } catch (e) { SC.status = '⚠️ ' + e.message; }
+      SC.busy = false; mkRender();
+    });
+    section.appendChild(upload);
+
+    const tracksCard = el('div', 'card sc-inner');
+    const tracksHead = el('div', 'row spread wrap');
+    tracksHead.appendChild(el('h4', '', 'Seus mixes'));
+    const refresh = el('button', 'btn-sm', '↻ atualizar');
+    refresh.disabled = SC.busy;
+    refresh.addEventListener('click', () => { SC.loaded = false; scLoad(true); });
+    tracksHead.appendChild(refresh); tracksCard.appendChild(tracksHead);
+    if (!SC.tracks.length) tracksCard.appendChild(el('div', 'empty', 'Nenhum mix listado ainda.'));
+    SC.tracks.forEach((track) => {
+      const row = el('div', 'sc-track');
+      const details = el('div', 'sc-track-title');
+      const name = el('a', '', esc(track.title || 'Mix sem título'));
+      name.href = track.permalink_url || '#'; name.target = '_blank'; name.rel = 'noopener';
+      details.appendChild(name);
+      details.appendChild(el('div', 'tiny dim', esc(track.genre || track.created_at || '')));
+      row.appendChild(details);
+      [['▶', track.playback_count], ['♥', track.favoritings_count],
+        ['↻', track.reposts_count], ['▤', track.comment_count]].forEach(([icon, value]) => {
+        row.appendChild(el('span', 'sc-track-stat', icon + ' ' + scCount(value)));
+      });
+      tracksCard.appendChild(row);
+    });
+    section.appendChild(tracksCard);
+    return section;
+  }
+
   async function mkLoad() {
     const res = await fetch(API + '/mediakit', { headers: { Accept: 'application/json' } });
     const data = await res.json().catch(() => null);
@@ -2980,6 +3175,7 @@
       'também dá pra jogar arquivo direto na pasta do NAS e clicar em escanear'));
     head.appendChild(acts);
 
+    main.appendChild(renderSoundCloud());
     if (MK.status) head.appendChild(el('div', 'banner ok', esc(MK.status)));
     main.appendChild(head);
 

@@ -458,6 +458,34 @@ input[type="file"]::file-selector-button:hover {
 .mk-item.off .mk-media img, .mk-item.off .mk-media video { opacity: .45; }
 .mk-item.off .mk-media { border: 1px dashed rgba(255, 61, 139, .45); }
 
+/* SoundCloud account and mix tools in the DJ tab */
+.sc-section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.sc-section > .tiny { display: block; margin: 0 0 10px; }
+.sc-inner { margin-top: 10px; }
+.sc-connect { display: inline-block; margin-top: 10px; text-decoration: none; }
+.sc-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.sc-stat { display: flex; flex-direction: column; gap: 3px; background: var(--card-2);
+  border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; }
+.sc-stat b { font-size: 16px; }
+.sc-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin: 8px 0 12px; }
+.sc-fields input, .sc-fields select, .sc-fields textarea { min-width: 0; width: 100%;
+  background: var(--card-2); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 10px; padding: 9px 11px; font: inherit; font-size: 13px; }
+.sc-fields textarea { grid-column: 1 / -1; resize: vertical; }
+.sc-fields input[type="file"] { grid-column: 1 / -1; }
+.sc-upload h4, .sc-inner h4 { margin: 0 0 8px; }
+.sc-track { display: grid; grid-template-columns: minmax(120px, 1fr) repeat(4, auto); align-items: center;
+  gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.sc-track-title { min-width: 0; }
+.sc-track-title a { color: var(--ink); text-decoration: none; font-weight: 600; }
+.sc-track-title a:hover { color: var(--neon); }
+.sc-track-stat { color: var(--ink-dim); font-size: 11px; white-space: nowrap; }
+@media (max-width: 560px) {
+  .sc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sc-track { grid-template-columns: minmax(120px, 1fr) repeat(2, auto); gap: 8px; }
+  .sc-track-stat:nth-last-child(-n+2) { display: none; }
+}
+
 /* ------------------------------------------------------- planetas (trânsitos) */
 .pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-top: 12px; }
 .pl-card { display: flex; gap: 12px; padding: 12px; border-radius: 14px;

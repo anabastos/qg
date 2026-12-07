@@ -246,6 +246,28 @@ thumbs/        webp 1400px (PIL) e poster de vídeo (ffmpeg)
   e editor por item (título/legenda/crédito/tags, publicar no site, ↑↓ ordem,
   abrir original, copiar link, remover → lixeira).
 
+### SoundCloud (aba `DJ`)
+
+O painel SoundCloud fica separado do mídia kit do site: conecta a conta, envia
+mixes e mostra os contadores atuais que a API oferece no perfil e nas faixas
+(reproduções, curtidas, comentários e reposts). A API pública consultada não tem
+um endpoint de analytics histórico; o painel não promete alcance por período nem
+dados demográficos.
+
+- OAuth 2.1 Authorization Code com PKCE; callback: `<public_url>/soundcloud/callback`.
+- Configure `soundcloud_client_id` no `qg.config.json` (ou `QG_SOUNDCLOUD_CLIENT_ID`)
+  e o client secret em `/opt/data/secrets/qg-soundcloud-client-secret`
+  (ou `QG_SOUNDCLOUD_CLIENT_SECRET`). Registre exatamente o callback acima no app
+  SoundCloud. O segredo e os tokens não ficam no repositório.
+- Tokens OAuth ficam em `qg-soundcloud-token.json` dentro de `QG_SECRETS_DIR`;
+  o fluxo pendente de PKCE fica em `qg-soundcloud-flow.json`. Ambos são gravados
+  com permissão `0600`; desconectar revoga o token no SoundCloud e apaga os arquivos.
+- O áudio é enviado como corpo binário ao QG e repassado ao SoundCloud sem base64,
+  usando armazenamento temporário em disco. O limite do QG é 4 GB, igual ao limite
+  documentado pelo SoundCloud; o proxy público pode impor um limite menor.
+- As listas seguem `next_href` com paginação ligada, limitadas a 10 páginas por
+  carregamento para evitar uma varredura sem limite de contas muito grandes.
+
 ## Guarda-roupa (aba `guardaroupa`)
 
 `whering.py` · espelho em `/opt/data/wardrobe/anapbastos` (`QG_WARDROBE_DIR` move):
