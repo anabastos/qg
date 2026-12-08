@@ -12,5 +12,6 @@
   "snapshot_ttl_minutes": 15,
   "site_repo": "anabastos/anabastos.github.io",
   "site_branch": "master",
-  "writer_model": "deepseek-chat"
+  "writer_model": "deepseek-chat",
+  "soundcloud_client_id": "WWyoprmGhb1QtNKmVjQYWANzaArnOXeG"
 }
