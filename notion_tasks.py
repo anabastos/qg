@@ -9,7 +9,7 @@ a lista na ordem que a Ana pediu:
 4. o resto (`On going`, `Not started`, sem pai).
 
 Dentro de cada grupo a ordem é por data (`Fim`, senão `Início`), mais próxima
-primeiro; sem data vai para o fim do grupo.
+primeiro; sem data vai para o fim do grupo. Tarefas `Done` ficam fora do plano.
 
 Também monta a visão de kanban (pais agrupados por `Status`) usada pela aba.
 """
@@ -81,17 +81,37 @@ def _sort_date(task: dict) -> str:
     return FAR_FUTURE
 
 
+def _norm(value) -> str:
+    return " ".join(str(value or "").lower().split())
+
+
+def find_task(name: str) -> dict | None:
+    """Acha a tarefa do snapshot pelo nome (para casar um item do .md)."""
+    target = _norm(name)
+    if not target:
+        return None
+    snap = _load()
+    rows = snap.get("tasks", [])
+    exact = [t for t in rows if _norm(t.get("name")) == target]
+    if len(exact) == 1:
+        return exact[0]
+    partial = [t for t in rows if target in _norm(t.get("name")) or _norm(t.get("name")) in target]
+    return partial[0] if len(partial) == 1 else None
+
+
 def build(today: date | None = None) -> dict:
     today = today or date.today()
     snap = _load()
     parents = {p["id"]: p for p in snap.get("parents", []) if p.get("id")}
-    tasks = []
+
+    all_tasks = []
     for raw in snap.get("tasks", []):
         parent = parents.get(raw.get("parent_id") or "")
-        task = {
+        all_tasks.append({
             "id": raw.get("id"),
             "name": raw.get("name") or "(sem nome)",
             "status": raw.get("status") or "",
+            "done": (raw.get("status") or "") == "Done",
             "start": raw.get("start"),
             "end": raw.get("end"),
             "fast": bool(raw.get("fast")),
@@ -101,8 +121,9 @@ def build(today: date | None = None) -> dict:
             "parent_status": parent.get("status") if parent else None,
             "parent_url": parent.get("url") if parent else None,
             "bucket": bucket(raw, today),
-        }
-        tasks.append(task)
+        })
+
+    tasks = [t for t in all_tasks if not t["done"]]
 
     def rank(task: dict) -> int:
         if task["fast"]:
@@ -131,9 +152,9 @@ def build(today: date | None = None) -> dict:
         for parent in snap.get("parents", []):
             if (parent.get("status") or "") != status:
                 continue
-            children = [t for t in tasks if t["parent_id"] == parent.get("id")]
-            open_children = [t for t in children if (t.get("status") or "") != "Done"]
-            nxt = next((t for t in sorted(children, key=_sort_date) if t["end"] or t["start"]), None)
+            children = [t for t in all_tasks if t["parent_id"] == parent.get("id")]
+            open_children = [t for t in children if not t["done"]]
+            nxt = next((t for t in sorted(open_children, key=_sort_date) if t["end"] or t["start"]), None)
             cards.append({
                 "id": parent.get("id"),
                 "name": parent.get("name"),
@@ -145,7 +166,7 @@ def build(today: date | None = None) -> dict:
                 "open": len(open_children),
                 "next": nxt["name"] if nxt else None,
                 "next_date": nxt["end"] if nxt else None,
-                "children": children,
+                "children": open_children,
             })
         columns.append({"status": status, "count": len(cards), "cards": cards})
 

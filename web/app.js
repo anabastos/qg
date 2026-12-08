@@ -42,6 +42,62 @@
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+  // confirmação antes de marcar feito (clique acidental no QG)
+  function askConfirm(title, message, okLabel) {
+    return new Promise((resolve) => {
+      const back = el('div', 'modal-back');
+      const box = el('div', 'modal');
+      box.innerHTML = `<div class="modal-title">${esc(title)}</div>
+        <div class="modal-body">${esc(message)}</div>`;
+      const row = el('div', 'modal-actions');
+      const no = el('button', 'chip', 'cancelar');
+      const yes = el('button', 'chip neon', okLabel || 'confirmar');
+      row.appendChild(no); row.appendChild(yes);
+      box.appendChild(row);
+      back.appendChild(box);
+      document.body.appendChild(back);
+      requestAnimationFrame(() => back.classList.add('on'));
+      const onKey = (ev) => { if (ev.key === 'Escape') done(false); };
+      const done = (value) => {
+        back.classList.remove('on');
+        setTimeout(() => back.remove(), 180);
+        document.removeEventListener('keydown', onKey);
+        resolve(value);
+      };
+      no.addEventListener('click', () => done(false));
+      yes.addEventListener('click', () => done(true));
+      back.addEventListener('click', (ev) => { if (ev.target === back) done(false); });
+      document.addEventListener('keydown', onKey);
+      yes.focus();
+    });
+  }
+
+  function toast(msg, kind) {
+    const t = el('div', 'toast' + (kind ? ' ' + kind : ''));
+    t.textContent = msg;
+    document.body.appendChild(t);
+    requestAnimationFrame(() => t.classList.add('on'));
+    setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 300); }, 4200);
+  }
+
+  async function notionMarkDone(payload) {
+    try {
+      const res = await fetch(API + '/notion/done', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!data.ok) {
+        toast('Notion: ' + (data.error || 'não deu pra marcar'), 'pink');
+        return false;
+      }
+      return true;
+    } catch (e) {
+      toast('Notion: falha de rede', 'pink');
+      return false;
+    }
+  }
+
   let STATE = null;
   let TAB = 'hoje';
   let CAIXA_VIEW = 'mail';
@@ -709,6 +765,11 @@
       row.addEventListener('click', async () => {
         if (t.pending) return;
         if (row.dataset.suppressClick) return;   // acabou de arrastar
+        const markingDone = !t.done;
+        if (markingDone) {
+          const ok = await askConfirm('marcar como feita?', mainTxt, 'marcar feita');
+          if (!ok) return;
+        }
         t.pending = true;
         row.classList.add('pending');
         try {
@@ -717,7 +778,12 @@
             body: JSON.stringify({ id: t.id, done: !t.done }),
           });
           const data = await res.json();
-          if (data.ok) { STATE.todos = data.todos; render(); return; }
+          if (data.ok) {
+            STATE.todos = data.todos;
+            render();
+            if (markingDone) notionMarkDone({ text: mainTxt });
+            return;
+          }
           alert(data.error || 'não deu');
         } catch (e) { alert('falha de rede'); }
         t.pending = false;
@@ -907,6 +973,25 @@
       ${t.fast ? '<span class="chip neon nt-fast">⚡ fast</span>' : ''}
       ${t.bucket && t.bucket !== 'sem data' ? `<span class="chip ${NOTION_BUCKET_CHIP[t.bucket] || ''} nt-bucket">${esc(t.bucket)}</span>` : ''}
       ${notionRange(t) ? `<span class="nt-date">${esc(notionRange(t))}</span>` : ''}`;
+    const done = document.createElement('button');
+    done.type = 'button';
+    done.className = 'nt-done';
+    done.title = 'marcar como feita no Notion';
+    done.textContent = '✓';
+    done.addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const ok = await askConfirm('marcar como feita?', t.name, 'marcar feita');
+      if (!ok) return;
+      done.disabled = true;
+      if (await notionMarkDone({ id: t.id })) {
+        const fresh = await fetchState();
+        if (fresh) { STATE = fresh; render(); }
+      } else {
+        done.disabled = false;
+      }
+    });
+    a.appendChild(done);
     return a;
   }
 
