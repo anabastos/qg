@@ -762,34 +762,197 @@
       row.appendChild(lock);
     }
     if (interactive) {
-      row.addEventListener('click', async () => {
-        if (t.pending) return;
-        if (row.dataset.suppressClick) return;   // acabou de arrastar
-        const markingDone = !t.done;
-        if (markingDone) {
+      // ✓ marca feita; clicar no resto da linha abre os detalhes da tarefa
+      const box = row.querySelector('.box');
+      if (box) {
+        box.title = 'marcar como feita';
+        box.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (t.pending || t.done) return;
           const ok = await askConfirm('marcar como feita?', mainTxt, 'marcar feita');
           if (!ok) return;
-        }
-        t.pending = true;
-        row.classList.add('pending');
-        try {
-          const res = await fetch(API + '/todo/toggle', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: t.id, done: !t.done }),
-          });
-          const data = await res.json();
-          if (data.ok) {
-            STATE.todos = data.todos;
-            render();
-            return;
-          }
-          alert(data.error || 'não deu');
-        } catch (e) { alert('falha de rede'); }
-        t.pending = false;
-        row.classList.remove('pending');
+          t.pending = true;
+          row.classList.add('pending');
+          try {
+            const res = await fetch(API + '/todo/toggle', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: t.id, done: true }),
+            });
+            const data = await res.json();
+            if (data.ok) {
+              STATE.todos = data.todos;
+              render();
+              return;
+            }
+            alert(data.error || 'não deu');
+          } catch (err) { alert('falha de rede'); }
+          t.pending = false;
+          row.classList.remove('pending');
+        });
+      }
+      row.classList.add('has-detail');
+      row.addEventListener('click', (e) => {
+        if (row.dataset.suppressClick) return;        // acabou de arrastar
+        if (e.target.closest('.ta-lock') || e.target.closest('.box')) return;
+        openTodoDetail(t);
       });
     }
     return row;
+  }
+
+  // ------------------------------------------------ Tarefas: detalhes/edição
+  function closeTodoDetail() {
+    const m = document.querySelector('.td-overlay');
+    if (m) m.remove();
+  }
+
+  async function openTodoDetail(t) {
+    if ((STATE.todos || {}).source === 'arquivo') {
+      alert('Notion sem token: a lista está vindo do .md antigo e os detalhes ainda não abrem.');
+      return;
+    }
+    closeTodoDetail();
+    const overlay = el('div', 'td-overlay');
+    const card = el('div', 'td-card card');
+    card.innerHTML = '<div class="small dim">carregando…</div>';
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeTodoDetail(); });
+    document.body.appendChild(overlay);
+    let data;
+    try {
+      const res = await fetch(API + '/todo/detail?id=' + encodeURIComponent(t.id));
+      data = await res.json();
+    } catch (err) {
+      card.innerHTML = '<div class="empty">falha de rede</div>';
+      return;
+    }
+    if (!data || !data.ok) {
+      card.innerHTML = `<div class="empty">${esc((data && data.error) || 'não deu')}</div>`;
+      return;
+    }
+    renderTodoDetail(card, data);
+  }
+
+  function renderTodoDetail(card, data) {
+    const task = data.task || {};
+    const opts = data.options || {};
+    const cats = (opts.categories || []).slice();
+    for (const c of (task.category || [])) if (!cats.includes(c)) cats.push(c);
+    const chosenCats = new Set(task.category || []);
+
+    card.innerHTML = `
+      <div class="td-head">
+        <input class="td-name" maxlength="200" value="${esc(task.name || '')}">
+        <button class="td-x" title="fechar">×</button>
+      </div>
+      <div class="td-sec small dim">${esc(task.section || '')}${task.parent_name ? ' · ' + esc(task.parent_name) : ''}</div>
+      <div class="td-grid">
+        <label>Status<select class="td-status"></select></label>
+        <label>Pai<select class="td-parent"></select></label>
+        <label>Início<input type="date" class="td-inicio" value="${esc((task.inicio || '').slice(0, 10))}"></label>
+        <label>Fim<input type="date" class="td-fim" value="${esc((task.fim || '').slice(0, 10))}"></label>
+      </div>
+      <div class="td-flags">
+        <label class="td-check"><input type="checkbox" class="td-fast"${task.fast ? ' checked' : ''}> Fast</label>
+        <label class="td-check"><input type="checkbox" class="td-blocked"${task.blocked ? ' checked' : ''}> Bloqueada</label>
+      </div>
+      <div class="td-cats"></div>
+      <label class="td-note">Nota / motivo do bloqueio
+        <textarea class="td-text" rows="2" maxlength="2000">${esc(task.note || '')}</textarea>
+      </label>
+      <div class="td-extra small dim"></div>
+      <div class="td-actions">
+        <button class="td-done">marcar feita</button>
+        <a class="td-link small" href="${task.url || '#'}" target="_blank" rel="noreferrer">abrir no Notion ↗</a>
+        <span class="grow"></span>
+        <button class="td-cancel">cancelar</button>
+        <button class="td-save neon">salvar</button>
+      </div>`;
+
+    const statusSel = card.querySelector('.td-status');
+    for (const s of (opts.statuses || [])) {
+      const o = el('option', '', esc(s));
+      o.value = s;
+      if (s === task.status) o.selected = true;
+      statusSel.appendChild(o);
+    }
+    const parentSel = card.querySelector('.td-parent');
+    const none = el('option', '', '— nenhum —');
+    none.value = '';
+    parentSel.appendChild(none);
+    for (const p of (opts.parents || [])) {
+      const o = el('option', '', esc(p.name));
+      o.value = p.id;
+      if (p.id === task.parent_id) o.selected = true;
+      parentSel.appendChild(o);
+    }
+    if (task.parent_id && !(opts.parents || []).some((p) => p.id === task.parent_id)) {
+      const o = el('option', '', esc(task.parent_name || '(pai)'));
+      o.value = task.parent_id;
+      o.selected = true;
+      parentSel.appendChild(o);
+    }
+
+    const catWrap = card.querySelector('.td-cats');
+    for (const c of cats) {
+      const b = el('button', 'chip' + (chosenCats.has(c) ? ' neon' : ''), esc(c));
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        if (chosenCats.has(c)) chosenCats.delete(c); else chosenCats.add(c);
+        b.classList.toggle('neon');
+      });
+      catWrap.appendChild(b);
+    }
+
+    const extra = card.querySelector('.td-extra');
+    if (data.children && data.children.length) {
+      extra.textContent = `${data.children.length} subtarefa(s): `
+        + data.children.map((c) => c.name).join(', ');
+    } else if (task.url) {
+      extra.textContent = '';
+    }
+
+    card.querySelector('.td-x').addEventListener('click', closeTodoDetail);
+    card.querySelector('.td-cancel').addEventListener('click', closeTodoDetail);
+    card.querySelector('.td-done').addEventListener('click', async (e) => {
+      const ok = await askConfirm('marcar como feita?', task.name, 'marcar feita');
+      if (!ok) return;
+      await saveTodoDetail(task.id, { status: 'Done' }, e.target);
+    });
+
+    card.querySelector('.td-save').addEventListener('click', async (e) => {
+      const fields = {
+        name: card.querySelector('.td-name').value.trim(),
+        status: statusSel.value,
+        parent_id: parentSel.value || null,
+        inicio: card.querySelector('.td-inicio').value || null,
+        fim: card.querySelector('.td-fim').value || null,
+        category: [...chosenCats],
+        fast: card.querySelector('.td-fast').checked,
+        blocked: card.querySelector('.td-blocked').checked,
+        note: card.querySelector('.td-text').value.trim(),
+      };
+      await saveTodoDetail(task.id, fields, e.target);
+    });
+  }
+
+  async function saveTodoDetail(id, fields, btn) {
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch(API + '/todo/update', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, fields }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        STATE.todos = data.todos;
+        closeTodoDetail();
+        render();
+        return;
+      }
+      alert(data.error || 'não deu');
+    } catch (err) { alert('falha de rede'); }
+    if (btn) btn.disabled = false;
   }
 
   // --------------------------------------------- Tarefas: arrastar e adicionar

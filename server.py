@@ -340,6 +340,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/notion":
             return self._json(notion_tasks.build())
 
+        if path == "/api/todo/detail":
+            tid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
+            try:
+                return self._json(notion_todo.detail(tid))
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            except notion_api.NotionError as exc:
+                return self._json({"ok": False, "error": str(exc)},
+                                  getattr(exc, "status", 502))
+            except RuntimeError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 502)
+
         if path == "/api/session":
             return self._json({"email": email, "auth": auth.status(),
                                "token": auth.make_api_token(email)})
@@ -529,6 +541,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/todo/move":
             return self.todo_move(body)
 
+        if path == "/api/todo/update":
+            return self.todo_update(body)
+
         if path == "/api/todo/block":
             return self.todo_block(body)
 
@@ -660,6 +675,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "seção obrigatória"}, 400)
         log(f"todo: move {tid[:8]} → {section}")
         return self._todo_response(notion_todo.move, tid, section)
+
+    def todo_update(self, body: dict) -> None:
+        """Editar as propriedades da tarefa (o painel de detalhes da aba)."""
+        tid = str(body.get("id") or "")
+        fields = body.get("fields") or {}
+        try:
+            res = notion_todo.update(tid, fields)
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        except notion_api.NotionError as exc:
+            return self._json({"ok": False, "error": str(exc)}, getattr(exc, "status", 502))
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 502)
+        changed = ",".join(sorted(fields.keys()))
+        log(f"todo: edit {tid[:8]} ({changed})" + (" → done" if res.get("completed") else ""))
+        return self._json(res)
 
     def todo_block(self, body: dict) -> None:
         tid = str(body.get("id") or "")

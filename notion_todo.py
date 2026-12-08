@@ -13,6 +13,7 @@ como `tarefa → motivo` (mesmo formato do arquivo .md antigo).
 from __future__ import annotations
 
 import os
+import re
 import time
 from datetime import date, datetime, timedelta
 
@@ -22,6 +23,11 @@ BRT = notion_api.BRT
 CACHE_TTL = float(os.environ.get("QG_NOTION_TTL", "20"))
 
 SECTIONS = ["Hoje", "Semana", "Não prioritários", "Blocked"]
+STATUSES = ["Not started", "On going", "Scheduled", "In progress", "Done"]
+CATEGORIES = ["Reading", "Programming", "Music", "Health", "Arts", "Content Creator",
+              "Eletrica", "Casa", "Selfcare", "Workstuff", "Objectives", "Economizar",
+              "Dinheiro", "DJ", "Academia", "Empreendedorismo", "Educacao", "Doc/Write",
+              "portfolio"]
 HOJE, SEMANA, DEPOIS, BLOCKED = SECTIONS
 FAR = "9999-12-31"
 
@@ -208,3 +214,102 @@ def unblock(tid: str, section: str = "") -> dict:
         notion_api.set_fim(pid, fim_for_section(section))
     invalidate()
     return build(force=True)
+
+
+# ------------------------------------------------------------------- detalhe
+def detail(tid: str) -> dict:
+    """Tudo que a tarefa tem, pronto pro painel de edição do QG."""
+    pid = _page_id(tid)
+    page = notion_api.get_page(pid)
+    if page.get("in_trash") or page.get("archived"):
+        raise ValueError("essa tarefa já foi concluída (está na lixeira)")
+
+    props = page.get("properties") or {}
+    cats = [c.get("name") for c in ((props.get("Category") or {}).get("multi_select") or [])]
+    parent_ids = notion_api.prop_relation(page, "Parent item")
+    blocked = notion_api.prop_check(page, "Bloqueada")
+
+    lista = build(force=True)
+    items = lista.get("items") or []
+    parents = [{"id": i["id"], "name": i["name"]}
+               for i in items if not i.get("parent_id") and i["id"] != pid]
+    parents.sort(key=lambda p: p["name"].lower())
+    siblings = [{"id": i["id"], "name": i["name"]} for i in items if i.get("parent_id") == pid]
+
+    return {
+        "ok": True,
+        "source": lista.get("source"),
+        "task": {
+            "id": pid,
+            "name": notion_api.prop_name(page),
+            "status": notion_api.prop_status(page),
+            "inicio": notion_api.prop_date(page, "Início"),
+            "fim": notion_api.prop_date(page, "Fim"),
+            "category": [c for c in cats if c],
+            "parent_id": parent_ids[0] if parent_ids else None,
+            "parent_name": next((i["parent"] for i in items if i["id"] == pid), None),
+            "fast": notion_api.prop_check(page, "Fast"),
+            "blocked": blocked,
+            "note": notion_api.prop_text(page),
+            "url": page.get("url"),
+            "section": next((i["section"] for i in items if i["id"] == pid), None),
+        },
+        "children": siblings,
+        "options": {"statuses": STATUSES, "categories": CATEGORIES, "parents": parents},
+    }
+
+
+def update(tid: str, fields: dict) -> dict:
+    """Edita as propriedades da página (o mesmo que editar no Notion).
+
+    `status: "Done"` não vira propriedade: conclui de verdade (NAS + lixeira).
+    """
+    pid = _page_id(tid)
+    fields = fields or {}
+
+    if str(fields.get("status") or "") == "Done":
+        notion_api.complete_page(pid)
+        invalidate()
+        return {"ok": True, "completed": True, "todos": build(force=True)}
+
+    props: dict = {}
+    if "name" in fields:
+        name = re.sub(r"\s+", " ", str(fields.get("name") or "")).strip()
+        if not name:
+            raise ValueError("nome não pode ficar vazio")
+        props["Name"] = {"title": [{"text": {"content": name[:2000]}}]}
+    if "status" in fields:
+        status = str(fields.get("status") or "").strip()
+        if status not in STATUSES:
+            raise ValueError("status inválido")
+        props["Status"] = {"status": {"name": status}}
+    for key, prop in (("inicio", "Início"), ("fim", "Fim")):
+        if key in fields:
+            value = str(fields.get(key) or "").strip()[:10] or None
+            if value:
+                try:
+                    date.fromisoformat(value)
+                except ValueError as exc:
+                    raise ValueError(f"data inválida em {key}: {value}") from exc
+            props[prop] = {"date": {"start": value} if value else None}
+    if "category" in fields:
+        cats = [c for c in (fields.get("category") or []) if c in CATEGORIES]
+        props["Category"] = {"multi_select": [{"name": c} for c in cats]}
+    if "parent_id" in fields:
+        parent = str(fields.get("parent_id") or "").strip()
+        if parent and parent.replace("-", "") == pid:
+            raise ValueError("a tarefa não pode ser pai dela mesma")
+        props["Parent item"] = {"relation": [{"id": _page_id(parent)}] if parent else []}
+    if "fast" in fields:
+        props["Fast"] = {"checkbox": bool(fields.get("fast"))}
+    if "blocked" in fields:
+        props["Bloqueada"] = {"checkbox": bool(fields.get("blocked"))}
+    if "note" in fields:
+        note = str(fields.get("note") or "").strip()[:2000]
+        props["Text"] = {"rich_text": [{"text": {"content": note}}] if note else []}
+
+    if not props:
+        raise ValueError("nada para salvar")
+    notion_api.patch_props(pid, props)
+    invalidate()
+    return {"ok": True, "todos": build(force=True), "task": detail(pid)["task"]}
