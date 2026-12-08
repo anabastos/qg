@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 DEFAULT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "notion_tasks.json")
 
@@ -44,6 +44,74 @@ def _load() -> dict:
         return {"ok": False, "error": "snapshot ainda não gerado", "parents": [], "tasks": []}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc), "parents": [], "tasks": []}
+
+
+def refresh(max_age_min: float = 5, force: bool = False) -> bool:
+    """Regrava o snapshot a partir da API do Notion (o kanban fica vivo).
+
+    Devolve True se regravou. Sem token ou com erro, mantém o snapshot antigo —
+    a aba continua mostrando a última leitura boa em vez de esvaziar.
+    """
+    import time
+
+    import notion_api  # noqa: PLC0415  (evita import circular no carregamento)
+
+    if not notion_api.configured():
+        return False
+    try:
+        age = (time.time() - os.path.getmtime(snapshot_file())) / 60
+    except OSError:
+        age = 1e9
+    if not force and age < max_age_min:
+        return False
+
+    try:
+        pages = notion_api.query_all()
+    except Exception:  # noqa: BLE001
+        return False
+
+    parents, tasks = [], []
+    for page in pages:
+        if page.get("in_trash") or page.get("archived"):
+            continue
+        row = {
+            "id": (page.get("id") or "").replace("-", ""),
+            "name": notion_api.prop_name(page) or "(sem nome)",
+            "status": notion_api.prop_status(page),
+            "start": notion_api.prop_date(page, "Início"),
+            "end": notion_api.prop_date(page, "Fim"),
+            "fast": bool(((page.get("properties") or {}).get("Fast") or {}).get("checkbox")),
+            "url": page.get("url"),
+        }
+        parent_ids = notion_api.prop_relation(page, "Parent item")
+        if parent_ids:
+            row["parent_id"] = parent_ids[0].replace("-", "")
+            tasks.append(row)
+        else:
+            parents.append(row)
+
+    known = {p["id"] for p in parents}
+    orphans = [r for r in tasks if r.get("parent_id") not in known]
+    for row in orphans:  # pai arquivado/fora da data source = vira tarefa solta
+        row.pop("parent_id", None)
+        tasks.remove(row)
+        parents.append(row)
+
+    payload = {
+        "ok": True,
+        "synced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source": f"notion:collection://{notion_api.DATA_SOURCE_ID}",
+        "note": "snapshot gerado da API do Notion pelo QG",
+        "parents": parents,
+        "tasks": tasks,
+    }
+    target = snapshot_file()
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    tmp = target + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, target)
+    return True
 
 
 def _day(value) -> date | None:
@@ -100,6 +168,7 @@ def find_task(name: str) -> dict | None:
 
 
 def build(today: date | None = None) -> dict:
+    refresh()  # mantém o snapshot fresco quando há token do Notion
     today = today or date.today()
     snap = _load()
     parents = {p["id"]: p for p in snap.get("parents", []) if p.get("id")}

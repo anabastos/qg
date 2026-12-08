@@ -45,22 +45,19 @@ da fase destacadas; e **só os sintomas que você registrou na fase atual**.
 ![Aba Ciclo](docs/screenshots/ciclo.webp)
 
 ### Tarefas
-O `ana-todo.md` com marcar/desmarcar — o mesmo arquivo que o Hermes usa. Os títulos
-`##` do arquivo viram **seções** na tela (Hoje, Semana, Blocked…); itens sem seção
-caem em "outras". Marcar aqui já tira o item do lembrete do Hermes, que lê o mesmo
-arquivo.
+A lista lê e grava no **Notion** (página *Kanban life* → database **TO DO**), a mesma
+fonte que o Hermes usa. As seções não existem no Notion: saem do prazo (`Fim`) —
+até hoje = **Hoje**, até domingo = **Semana**, sem data = **Não prioritários**;
+`Bloqueada` marcado = **Blocked**. Marcar aqui salva no NAS
+(`/opt/data/tasks/checked/done-<data>.txt` + `completed.jsonl`) e **manda a página pra
+lixeira do Notion** — o board fica só com o que está aberto.
 
-- **+** cria tarefa na seção escolhida (chips Hoje / Semana / Não prioritários / Blocked).
-- **Seção vazia continua na tela**: todo título `##` do arquivo aparece, mesmo sem item,
-  com um alvo tracejado ("arraste uma tarefa pra cá") — assim dá pra arrastar direto pra
-  uma seção nova em vez de adivinhar que ela existe.
-- **Arrastar** a tarefa muda a seção e a ordem: soltar em cima de outra linha insere
-  antes/depois dela, soltar no título da seção joga pro fim. No celular o arrasto
-  começa com long-press (250 ms).
-- **🔒 bloquear** pede o motivo e move pra `Blocked`, escrevendo
-  `Tarefa → motivo` no arquivo (o motivo aparece em rosa embaixo); **🔓** desbloqueia
-  e devolve a tarefa pra primeira seção — arrastar uma tarefa bloqueada de volta
-  também apaga o motivo.
+- **+** cria tarefa na data source; escolher Hoje/Semana grava o `Fim` correspondente.
+- **Arrastar** muda a seção = troca o `Fim` (dentro da seção a ordem é por data, depois nome).
+- **🔒 bloquear** pede o motivo, marca `Bloqueada` e grava o motivo no campo `Text`
+  (mostrado como `Tarefa → motivo`); **🔓** desmarca e devolve pra Hoje/Semana.
+- Sem token (`/opt/data/secrets/notion-token`), a aba cai no `ana-todo.md` antigo, só
+  leitura, com um aviso no topo.
 
 ![Aba Tarefas](docs/screenshots/tarefas.webp)
 
@@ -162,7 +159,7 @@ app.portellolabs.co/qg  ──^/qg──▶  127.0.0.1:8792  (server.py, stdlib 
                                         │    agenda       Google Calendar REST
                                         │    ciclo        /opt/data/health/scripts/cycle.py
                                         │    astro/lua    /opt/data/health/scripts/astro.py
-                                        │    todo         /opt/data/tasks/ana-todo.md
+                                        │    todo         Notion TO DO (Kanban life)
                                         │    e-mails      himalaya --json (3 contas)
                                         │    whatsapp     /opt/data/whatsapp-inbox/messages.jsonl
                                         ├─ zap.py       → índice incremental do log do WhatsApp
@@ -417,7 +414,8 @@ e os dados/segredos devem ser mantidos no volume persistente.
   camada do ciclo em cada dia (menstruação prevista, janela fértil, ovulação, TPM).
 - **Ciclo** — dia, fase, anel do ciclo, previsões, histórico, padrões de sintoma
   e a leitura completa (mesmo texto do relatório diário).
-- **Tarefas** — o `ana-todo.md` com marcar/desmarcar (mesmo arquivo do Hermes).
+- **Tarefas** — lista do Notion (TO DO / Kanban life) com marcar/adicionar/mover/bloquear;
+  concluir salva no NAS e arquiva a página no Notion.
 - **Trânsitos** — planetas com desenho, significado e leitura do signo atual (mais
   os 12 signos de cada planeta), lua, eclipses, trânsitos do dia e aspectos de fundo.
 - **Eventos** — cadastro de rolê (título, data, hora, duração, local), mídia no

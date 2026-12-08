@@ -42,6 +42,7 @@ import auth  # noqa: E402
 import collector  # noqa: E402
 import notion_tasks  # noqa: E402
 import notion_api  # noqa: E402
+import notion_todo  # noqa: E402
 import events as events_mod  # noqa: E402
 import posts as posts_mod  # noqa: E402
 import sheets as sheets_mod  # noqa: E402
@@ -619,77 +620,27 @@ class Handler(BaseHTTPRequestHandler):
         return self._redirect(f"{BASE}/", cookie=self._session_cookie(email))
 
     # ---------------------------------------------------------------- todo edit
-    def todo_toggle(self, body: dict) -> None:
-        import hashlib
-        import re
+    # As tarefas vivem no Notion (TO DO / Kanban life): o app lê e grava lá.
+    # Concluir = salvar no NAS (checked/done-*.txt + completed.jsonl) e mandar a
+    # página pra lixeira do Notion. Não existe "desmarcar": o item já saiu daqui.
 
-        tid = str(body.get("id") or "")
-        want_done = bool(body.get("done"))
-        if not re.fullmatch(r"[0-9a-f]{10}", tid):
-            return self._json({"ok": False, "error": "id inválido"}, 400)
+    def _todo_response(self, call, *args) -> None:
         try:
-            with open(collector.TODO_FILE, encoding="utf-8") as fh:
-                lines = fh.read().splitlines(keepends=True)
-        except FileNotFoundError:
-            return self._json({"ok": False, "error": "arquivo do todo não existe"}, 500)
-
-        hit = False
-        for i, line in enumerate(lines):
-            m = collector.TODO_RE.match(line.rstrip("\n"))
-            if not m:
-                continue
-            raw = m.group("text")
-            if hashlib.sha1(raw.encode()).hexdigest()[:10] != tid:
-                continue
-            mark = "x" if want_done else " "
-            new_line = line.replace(f"[{m.group('mark')}]", f"[{mark}]", 1)
-            lines[i] = new_line
-            hit = True
-            break
-        if not hit:
-            return self._json({"ok": False, "error": "item não encontrado (mudou no Hermes?)"}, 409)
-
-        tmp = collector.TODO_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.writelines(lines)
-        os.replace(tmp, collector.TODO_FILE)
-        todos = collector.build_todos()
-        log(f"todo: {tid} → {'feito' if want_done else 'aberto'}")
+            todos = call(*args)
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        except notion_api.NotionError as exc:
+            return self._json({"ok": False, "error": str(exc)}, getattr(exc, "status", 502))
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 502)
         return self._json({"ok": True, "todos": todos})
 
-    # ------------------------------------------------------- todo add / mover
-    TODO_HEAD_RE = re.compile(r"^##\s+(?P<name>.+?)\s*$")
-
-    def _todo_lines(self) -> list[str]:
-        with open(collector.TODO_FILE, encoding="utf-8") as fh:
-            return fh.read().splitlines(keepends=True)
-
-    def _todo_save(self, lines: list[str]) -> None:
-        if lines and not lines[-1].endswith("\n"):
-            lines[-1] += "\n"
-        tmp = collector.TODO_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.writelines(lines)
-        os.replace(tmp, collector.TODO_FILE)
-
-    def _todo_span(self, lines: list[str], section: str) -> tuple[int, int] | None:
-        """(inicio, fim) do corpo da secao — do titulo `## nome` ate o proximo titulo."""
-        secs = [i for i, l in enumerate(lines) if self.TODO_HEAD_RE.match(l.rstrip("\n"))]
-        for k, i in enumerate(secs):
-            name = self.TODO_HEAD_RE.match(lines[i].rstrip("\n")).group("name").strip()
-            if name.lower() == section.lower():
-                return i, (secs[k + 1] if k + 1 < len(secs) else len(lines))
-        return None
-
-    def _todo_append_section(self, lines: list[str], section: str, task: str) -> None:
-        """Cria a secao no fim do arquivo, com a tarefa dentro."""
-        if lines and lines[-1].strip():
-            lines.append("\n")
-        if lines and lines[-1].strip():
-            lines.append("\n")
-        lines.append(f"## {section}\n")
-        lines.append("\n")
-        lines.append(task)
+    def todo_toggle(self, body: dict) -> None:
+        tid = str(body.get("id") or "")
+        if not body.get("done"):
+            return self._json({"ok": False, "error": "não dá pra desmarcar: a tarefa já foi salva no NAS e saiu do Notion"}, 409)
+        log(f"todo: {tid[:8]} → feito (NAS + lixeira do Notion)")
+        return self._todo_response(notion_todo.done, tid)
 
     def todo_add(self, body: dict) -> None:
         text = re.sub(r"\s+", " ", str(body.get("text") or "")).strip()
@@ -698,184 +649,33 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "texto vazio"}, 400)
         if len(text) > 200:
             return self._json({"ok": False, "error": "texto longo demais"}, 400)
-        task = f"- [ ] {text}\n"
-        lines = self._todo_lines()
-        span = self._todo_span(lines, section) if section else None
-        if span is None and section:
-            self._todo_append_section(lines, section, task)
-        elif span is None:
-            # sem secao nenhuma no arquivo: linha solta no fim
-            if lines and lines[-1].strip():
-                lines.append("\n")
-            lines.append(task)
-        else:
-            start, end = span
-            pos = None
-            for i in range(end - 1, start, -1):
-                if collector.TODO_RE.match(lines[i].rstrip("\n")):
-                    pos = i + 1
-                    break
-            if pos is None:
-                pos = start + 1
-                if pos >= len(lines) or lines[pos].strip():
-                    lines.insert(pos, "\n")
-                    pos += 1
-            lines.insert(pos, task)
-        self._todo_save(lines)
         log(f"todo: + {text[:40]!r} em {section or '(sem secao)'}")
-        return self._json({"ok": True, "todos": collector.build_todos()})
+        return self._todo_response(notion_todo.add, text, section)
 
     def todo_move(self, body: dict) -> None:
-        """Move a tarefa pra outra secao e/ou posicao.
-
-        `after_id` = id da tarefa que fica logo acima; `None` = topo da secao;
-        `"__end__"` = fim da secao.
-        """
-        import hashlib
-
+        """Mover de seção = trocar o prazo (`Fim`); dentro da seção a ordem é por data."""
         tid = str(body.get("id") or "")
-        after = body.get("after_id", "__end__")
         section = str(body.get("section") or "").strip()
-        if not re.fullmatch(r"[0-9a-f]{10}", tid):
-            return self._json({"ok": False, "error": "id inválido"}, 400)
-        if after not in (None, "__end__") and not re.fullmatch(r"[0-9a-f]{10}", str(after)):
-            return self._json({"ok": False, "error": "after_id inválido"}, 400)
         if not section:
             return self._json({"ok": False, "error": "seção obrigatória"}, 400)
-
-        lines = self._todo_lines()
-        src = None
-        for i, line in enumerate(lines):
-            m = collector.TODO_RE.match(line.rstrip("\n"))
-            if m and hashlib.sha1(m.group("text").encode()).hexdigest()[:10] == tid:
-                src = i
-                break
-        if src is None:
-            return self._json({"ok": False, "error": "item não encontrado (mudou no Hermes?)"}, 409)
-
-        moved = lines.pop(src)
-        if not moved.endswith("\n"):
-            moved += "\n"
-        if section.lower() != self.BLOCK_SECTION.lower():
-            m = collector.TODO_RE.match(moved.rstrip("\n"))
-            base = self._strip_block_reason(m.group("text")) if m else ""
-            if m and base != m.group("text"):
-                moved = f"- [ ] {base}\n"   # saiu de Blocked: o motivo some
-
-        span = self._todo_span(lines, section)
-        if span is None:
-            self._todo_append_section(lines, section, moved)
-            self._todo_save(lines)
-            log(f"todo: move {tid} → {section} (secao nova)")
-            return self._json({"ok": True, "todos": collector.build_todos()})
-
-        start, end = span
-        pos = None
-        if after in (None, ""):
-            pos = start + 1
-            while pos < end and not lines[pos].strip():
-                pos += 1
-        elif after == "__end__":
-            for i in range(end - 1, start, -1):
-                if collector.TODO_RE.match(lines[i].rstrip("\n")):
-                    pos = i + 1
-                    break
-            if pos is None:
-                pos = start + 1
-                while pos < end and not lines[pos].strip():
-                    pos += 1
-        else:
-            for i in range(start + 1, end):
-                m = collector.TODO_RE.match(lines[i].rstrip("\n"))
-                if m and hashlib.sha1(m.group("text").encode()).hexdigest()[:10] == after:
-                    pos = i + 1
-                    break
-            if pos is None:
-                return self._json({"ok": False, "error": "alvo sumiu, recarregue"}, 409)
-        lines.insert(pos, moved)
-        self._todo_save(lines)
-        log(f"todo: move {tid} → {section} depois de {after}")
-        return self._json({"ok": True, "todos": collector.build_todos()})
-
-    # ------------------------------------------------------------ todo blocked
-    BLOCK_SECTION = "Blocked"
-    BLOCK_SEP = " → "
-
-    def _todo_find(self, lines: list[str], tid: str) -> int | None:
-        import hashlib
-
-        for i, line in enumerate(lines):
-            m = collector.TODO_RE.match(line.rstrip("\n"))
-            if m and hashlib.sha1(m.group("text").encode()).hexdigest()[:10] == tid:
-                return i
-        return None
-
-    def _todo_put_in_section(self, lines: list[str], section: str, line: str) -> None:
-        span = self._todo_span(lines, section)
-        if span is None:
-            self._todo_append_section(lines, section, line)
-            return
-        start, end = span
-        pos = None
-        for i in range(end - 1, start, -1):
-            if collector.TODO_RE.match(lines[i].rstrip("\n")):
-                pos = i + 1
-                break
-        if pos is None:
-            pos = start + 1
-            if pos >= len(lines) or lines[pos].strip():
-                lines.insert(pos, "\n")
-                pos += 1
-            else:
-                pos += 1
-        lines.insert(pos, line)
-
-    def _strip_block_reason(self, text: str) -> str:
-        idx = text.find(self.BLOCK_SEP)
-        return text[:idx].rstrip() if idx > 0 else text
+        log(f"todo: move {tid[:8]} → {section}")
+        return self._todo_response(notion_todo.move, tid, section)
 
     def todo_block(self, body: dict) -> None:
         tid = str(body.get("id") or "")
         reason = re.sub(r"\s+", " ", str(body.get("reason") or "")).strip()
-        if not re.fullmatch(r"[0-9a-f]{10}", tid):
-            return self._json({"ok": False, "error": "id inválido"}, 400)
         if not reason:
             return self._json({"ok": False, "error": "motivo obrigatório"}, 400)
         if len(reason) > 160:
             return self._json({"ok": False, "error": "motivo longo demais"}, 400)
-
-        lines = self._todo_lines()
-        idx = self._todo_find(lines, tid)
-        if idx is None:
-            return self._json({"ok": False, "error": "item não encontrado (mudou no Hermes?)"}, 409)
-        m = collector.TODO_RE.match(lines[idx].rstrip("\n"))
-        base = self._strip_block_reason(m.group("text"))
-        lines.pop(idx)
-        task = f"- [ ] {base}{self.BLOCK_SEP}{reason}\n"
-        self._todo_put_in_section(lines, self.BLOCK_SECTION, task)
-        self._todo_save(lines)
-        log(f"todo: block {tid} → {reason[:40]!r}")
-        return self._json({"ok": True, "todos": collector.build_todos()})
+        log(f"todo: block {tid[:8]} → {reason[:40]!r}")
+        return self._todo_response(notion_todo.block, tid, reason)
 
     def todo_unblock(self, body: dict) -> None:
         tid = str(body.get("id") or "")
         section = str(body.get("section") or "").strip()
-        if not re.fullmatch(r"[0-9a-f]{10}", tid):
-            return self._json({"ok": False, "error": "id inválido"}, 400)
-
-        lines = self._todo_lines()
-        idx = self._todo_find(lines, tid)
-        if idx is None:
-            return self._json({"ok": False, "error": "item não encontrado (mudou no Hermes?)"}, 409)
-        m = collector.TODO_RE.match(lines[idx].rstrip("\n"))
-        base = self._strip_block_reason(m.group("text"))
-        lines.pop(idx)
-        target = section or next(
-            (s for s in collector.build_todos()["sections"] if s != self.BLOCK_SECTION), "Hoje")
-        self._todo_put_in_section(lines, target, f"- [ ] {base}\n")
-        self._todo_save(lines)
-        log(f"todo: unblock {tid} → {target}")
-        return self._json({"ok": True, "todos": collector.build_todos()})
+        log(f"todo: unblock {tid[:8]} → {section or '(mantém prazo)'}")
+        return self._todo_response(notion_todo.unblock, tid, section)
 
     # ----------------------------------------------------------------- eventos
     def _query_ok(self) -> bool:

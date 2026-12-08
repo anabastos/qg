@@ -553,7 +553,8 @@ def _done_texts() -> set:
     return out
 
 
-def build_todos() -> dict:
+def build_todos_file() -> dict:
+    """Leitor antigo do arquivo .md — só como fallback (o Notion é a fonte)."""
     import hashlib
 
     items = []
@@ -585,6 +586,24 @@ def build_todos() -> dict:
     open_n = sum(1 for i in items if not i["done"])
     return {"ok": True, "items": items, "sections": sections,
             "open": open_n, "done": len(items) - open_n}
+
+
+def build_todos() -> dict:
+    """Tarefas abertas — vêm do Notion (TO DO / Kanban life).
+
+    O `.md` deixou de ser a fonte: serve só de fallback quando o token do Notion
+    falta ou a API falha, pra aba Tarefas nunca ficar vazia por engano.
+    """
+    try:
+        import notion_todo  # noqa: PLC0415
+
+        return notion_todo.build()
+    except Exception as exc:  # noqa: BLE001
+        data = build_todos_file()
+        data = dict(data)
+        data.setdefault("source", "arquivo")
+        data.setdefault("notice", f"Notion indisponível ({exc}); mostrando o .md")
+        return data
 
 
 # ------------------------------------------------------------------- e-mails

@@ -781,7 +781,6 @@
           if (data.ok) {
             STATE.todos = data.todos;
             render();
-            if (markingDone) notionMarkDone({ text: mainTxt });
             return;
           }
           alert(data.error || 'não deu');
@@ -1076,6 +1075,7 @@
     plus.addEventListener('click', () => { TODO_ADD_OPEN = !TODO_ADD_OPEN; render(); });
     head.appendChild(plus);
     card.appendChild(head);
+    if (todo.notice) card.appendChild(el('div', 'small dim', todo.notice));
     if (TODO_ADD_OPEN) card.appendChild(todoAddBlock(todo));
 
     if (!open.length) card.appendChild(el('div', 'empty', 'Nada pendente. 🎉'));
