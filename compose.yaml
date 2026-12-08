@@ -1,0 +1,28 @@
+services:
+  qg:
+    build: .
+    container_name: qg
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8792:8792"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      QG_HOST: 0.0.0.0
+      QG_PORT: 8792
+      QG_CONFIG: /app/qg.config.json
+      QG_DATA_DIR: /opt/data/qg
+      QG_EVENTS_DIR: /opt/data/qg/events
+      QG_SHEETS_DIR: /opt/data/qg/sheets
+      QG_WRITER_DIR: /opt/data/qg/writer
+      QG_SECRETS_DIR: /opt/data/secrets
+      QG_HERMES_DATA: /opt/data
+      QG_MEDIAKIT_DIR: /opt/data/mediakit
+      QG_WARDROBE_DIR: /opt/data/wardrobe/anapbastos
+      QG_WA_FILE: /opt/data/whatsapp-inbox/messages.jsonl
+      QG_WA_MEDIA_DIR: /opt/data/whatsapp-inbox/media
+      QG_WHERING_TOKEN: /opt/data/secrets/whering-token.json
+      QG_GITHUB_TOKEN_FILE: /opt/data/secrets/github-token
+    volumes:
+      - ./data:/opt/data

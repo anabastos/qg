@@ -246,6 +246,28 @@ thumbs/        webp 1400px (PIL) e poster de vídeo (ffmpeg)
   e editor por item (título/legenda/crédito/tags, publicar no site, ↑↓ ordem,
   abrir original, copiar link, remover → lixeira).
 
+### SoundCloud (aba `DJ`)
+
+O painel SoundCloud fica separado do mídia kit do site: conecta a conta, envia
+mixes e mostra os contadores atuais que a API oferece no perfil e nas faixas
+(reproduções, curtidas, comentários e reposts). A API pública consultada não tem
+um endpoint de analytics histórico; o painel não promete alcance por período nem
+dados demográficos.
+
+- OAuth 2.1 Authorization Code com PKCE; callback: `<public_url>/soundcloud/callback`.
+- Configure `soundcloud_client_id` no `qg.config.json` (ou `QG_SOUNDCLOUD_CLIENT_ID`)
+  e o client secret em `/opt/data/secrets/qg-soundcloud-client-secret`
+  (ou `QG_SOUNDCLOUD_CLIENT_SECRET`). Registre exatamente o callback acima no app
+  SoundCloud. O segredo e os tokens não ficam no repositório.
+- Tokens OAuth ficam em `qg-soundcloud-token.json` dentro de `QG_SECRETS_DIR`;
+  o fluxo pendente de PKCE fica em `qg-soundcloud-flow.json`. Ambos são gravados
+  com permissão `0600`; desconectar revoga o token no SoundCloud e apaga os arquivos.
+- O áudio é enviado como corpo binário ao QG e repassado ao SoundCloud sem base64,
+  usando armazenamento temporário em disco. O limite do QG é 4 GB, igual ao limite
+  documentado pelo SoundCloud; o proxy público pode impor um limite menor.
+- As listas seguem `next_href` com paginação ligada, limitadas a 10 páginas por
+  carregamento para evitar uma varredura sem limite de contas muito grandes.
+
 ## Guarda-roupa (aba `guardaroupa`)
 
 `whering.py` · espelho em `/opt/data/wardrobe/anapbastos` (`QG_WARDROBE_DIR` move):
@@ -318,6 +340,55 @@ curl -s http://127.0.0.1:8792/qg/api/health
 
 Logar sem Google (local): `curl -X POST localhost:8792/qg/auth/token -d '{"key":"..."}'`
 — o cookie é `Secure`, então fora do Chrome/localhost use o navegador.
+
+## Docker
+
+O projeto não tinha Dockerfile nem Compose. Agora há uma imagem simples baseada em
+Python 3.12 (o servidor em si usa apenas a biblioteca padrão) e um exemplo em
+`compose.yaml`. O Compose publica a porta só em `127.0.0.1:8792` e persiste os
+dados em `./data`, montados em `/opt/data` dentro do container.
+
+```bash
+# Ajuste public_url e base_path em qg.config.json para o endereço desta instalação.
+docker compose up --build -d
+curl http://127.0.0.1:8792/qg/api/health
+docker compose logs -f qg
+```
+
+Se usar outro arquivo de configuração, defina `QG_CONFIG` no Compose e monte-o
+somente leitura. O login Google precisa de `public_url`, `base_path` e URI de callback coerentes com o endereço
+público (`<public_url>/auth/callback`). O segredo OAuth deve ficar em
+`./data/secrets/qg-google-client-secret`; o primeiro acesso cria também o segredo
+de sessão nessa pasta. Não publique nem faça commit de `./data` ou `.env`.
+
+Crie `.env` ao lado do Compose para integrações que usam variáveis de ambiente,
+por exemplo `DEEPSEEK_API_KEY=...` (Roteiros) e `GOOGLE_MAPS_API_KEY=...` (rotas).
+O Compose também permite usar o arquivo local `/opt/data/.env` no mount, como
+compatibilidade com o setup Hermes.
+
+### Configuração por ambiente
+
+| Variável | Uso | Padrão |
+|---|---|---|
+| `QG_HOST`, `QG_PORT` | interface e porta do servidor | config JSON (`127.0.0.1`, `8792`) |
+| `QG_CONFIG` | arquivo de configuração | `qg.config.json` junto ao código |
+| `QG_DATA_DIR` | snapshot e dados persistidos do QG | `data/` junto ao código |
+| `QG_SECRETS_DIR` | tokens/segredos OAuth, sessão e GitHub | `/opt/data/secrets` |
+| `QG_HERMES_DATA` | raiz das fontes Hermes: `daily`, `health`, `tasks`, scripts | `/opt/data` |
+| `QG_DAILY_DIR`, `QG_HEALTH_SCRIPTS` | sobrescrevem diretórios de fontes | abaixo de `QG_HERMES_DATA` |
+| `QG_TODO_FILE`, `QG_CHECKED_DIR`, `QG_EMAIL_SCRIPT` | arquivo/lista de tarefas e script de e-mail | abaixo de `QG_HERMES_DATA` |
+| `QG_WA_FILE`, `QG_WA_MEDIA_DIR` | histórico e mídia WhatsApp | `/opt/data/whatsapp-inbox/...` |
+| `QG_MEDIAKIT_DIR`, `QG_EVENTS_DIR`, `QG_SHEETS_DIR`, `QG_WRITER_DIR` | dados dessas abas | pasta local do projeto |
+| `QG_WARDROBE_DIR`, `QG_WHERING_TOKEN`, `QG_WHERING_SYNC` | espelho e sync do Whering | caminhos `/opt/data/...` |
+| `QG_GITHUB_TOKEN_FILE`, `QG_HERMES_TOKEN`, `QG_ENV_FILE` | token GitHub, espelho Hermes, arquivo env do writer | caminhos `/opt/data/...` |
+| `DEEPSEEK_API_KEY`, `GOOGLE_MAPS_API_KEY` | integrações externas | sem valor |
+
+Sem os dados do Hermes montados, as áreas que os leem (clima, ciclo, tarefas,
+e-mail, WhatsApp e Whering) ficam sem esses dados; o restante do app pode rodar.
+Para obter essas integrações no Compose, monte a árvore Hermes real em `./data`
+ou ajuste os caminhos `QG_*`. O sincronizador Whering e os jobs cron/watchdog são
+externos ao repositório e não são executados pelo container. O token Google OAuth
+e os dados/segredos devem ser mantidos no volume persistente.
 
 ## Abas
 

@@ -46,6 +46,7 @@ import writer as writer_mod  # noqa: E402
 import mediakit as mk_mod  # noqa: E402
 import whering as wh_mod  # noqa: E402
 import zap as zap_mod  # noqa: E402
+import soundcloud as soundcloud_mod  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 BRT = timezone(timedelta(hours=-3))
@@ -283,6 +284,32 @@ class Handler(BaseHTTPRequestHandler):
         if not email:
             return self._redirect(f"{BASE}/login")
 
+        if path == "/soundcloud/connect":
+            try:
+                return self._redirect(soundcloud_mod.begin_auth())
+            except soundcloud_mod.SoundCloudError as exc:
+                return self._send(exc.status, esc(str(exc)).encode(), "text/plain; charset=utf-8")
+
+        if path == "/soundcloud/callback":
+            qs = parse_qs(urlparse(self.path).query)
+            if (qs.get("error") or [""])[0]:
+                return self._redirect(f"{BASE}/?tab=midia&soundcloud=error")
+            try:
+                soundcloud_mod.finish_auth((qs.get("state") or [""])[0],
+                                           (qs.get("code") or [""])[0])
+                return self._redirect(f"{BASE}/?tab=midia&soundcloud=connected")
+            except soundcloud_mod.SoundCloudError:
+                return self._redirect(f"{BASE}/?tab=midia&soundcloud=error")
+
+        if path == "/api/soundcloud":
+            return self._json(soundcloud_mod.status())
+
+        if path == "/api/soundcloud/data":
+            try:
+                return self._json(soundcloud_mod.snapshot())
+            except soundcloud_mod.SoundCloudError as exc:
+                return self._json({"ok": False, "error": str(exc)}, exc.status)
+
         if path in ("/", ""):
             return self.serve_app(email)
 
@@ -396,6 +423,22 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------ POST router
     def route_post(self) -> None:
         path = self._path()
+        if path == "/api/soundcloud/upload":
+            if not self._session_email():
+                self.close_connection = True
+                return self._json({"ok": False, "error": "sem sessão"}, 401)
+            if self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
+                return self._json({"ok": False, "error": "envie o arquivo com Content-Length"}, 411)
+            qs = parse_qs(urlparse(self.path).query)
+            metadata = {key: (values[0] if values else "") for key, values in qs.items()}
+            try:
+                track, status = soundcloud_mod.upload_stream(self, metadata)
+                return self._json({"ok": True, "track": track}, status)
+            except soundcloud_mod.SoundCloudError as exc:
+                self.close_connection = True
+                return self._json({"ok": False, "error": str(exc)}, exc.status)
+
         length = int(self.headers.get("Content-Length") or 0)
         if length > 96 * 1024 * 1024:
             return self._json({"ok": False, "error": "arquivo grande demais (máx. 60 MB)"}, 413)
@@ -464,6 +507,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if path.startswith("/api/mediakit"):
             return self.mk_post(path, body)
+
+        if path == "/api/soundcloud/disconnect":
+            try:
+                soundcloud_mod.disconnect()
+                return self._json({"ok": True, "connected": False})
+            except soundcloud_mod.SoundCloudError as exc:
+                return self._json({"ok": False, "error": str(exc)}, exc.status)
 
         if path.startswith("/api/whering"):
             return self.whering_post(path, body)
