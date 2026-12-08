@@ -6,7 +6,7 @@ Quatorze abas num lugar só: o dia (clima, roupa, agenda com hora de sair, ciclo
 trânsitos), tarefas, a caixa (e-mails + WhatsApp) e o **Zap** (as conversas inteiras
 do WhatsApp, para ler) — mais a parte de trabalho:
 **eventos** (agenda + mídia + post no site), a parte de DJ em **três abas** (mídia kit,
-SoundCloud e Posts DJ — o post novo no Feed), **tabs/sheets**, **roteiros** escritos
+como **Música** — SoundCloud, mídia kit, eventos e tabs/sheets), **roteiros** escritos
 por conversa e o **guarda-roupa** (o Whering dela, com apagar/adicionar peça depois do
 login Google).
 
@@ -91,14 +91,20 @@ mídia kit mexe **no que o site exibe**.
 
 ![Aba SoundCloud](docs/screenshots/soundcloud.webp)
 
-### Posts DJ — post novo no Feed
-O caminho curto pra pôr um post na página: título, data, gêneros, local, links
-(Instagram, YouTube, SoundCloud), os chips de conteúdo (flyer, post, vídeo, foto, set
-recording, line-up) e a mídia. Escolher imagem já cria o post e sobe os arquivos; a
-estrela no card escolhe a **capa**. Publicar abre um **PR** em
-`dj/content/eventos.json` — nada vai direto pra `master`.
+### Música — SoundCloud, mídia kit e eventos
+Tudo que é música mora numa aba só. Dentro de **Música**:
 
-![Aba Posts DJ](docs/screenshots/posts.webp)
+- **DJ** (sub-aba) → **SoundCloud** (conta, números e envio de mix), **Mídia kit**
+  (o que o site exibe) e **Eventos** (cadastro do rolê + publicação no
+  `anabastos.me/dj` por PR).
+- **Tabs** — biblioteca de tabs/sheets.
+
+A antiga aba **Posts DJ** saiu: o Eventos já cobre cadastrar e publicar o post no
+Feed, então não fazia sentido manter dois caminhos pro mesmo `eventos.json`.
+Links antigos (`?tab=eventos|midia|soundcloud|tabs`) continuam abrindo a sub-aba
+certa.
+
+![Aba SoundCloud](docs/screenshots/soundcloud.webp)
 
 ### Guarda-roupa — o Whering aqui dentro
 As 165 peças do Whering da Ana (`anapbastos`) com miniatura, busca, filtro por
@@ -144,9 +150,9 @@ com separador de dia, nome de quem falou nos grupos, a formatação do WhatsApp
 
 ### No celular
 
-| Hoje | Mídia kit | Posts DJ | Guarda-roupa | Zap |
+| Hoje | Mídia kit | Eventos | Guarda-roupa | Zap |
 |---|---|---|---|---|
-| <img src="docs/screenshots/hoje-mobile.webp" width="170" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="170" alt="Mídia kit no celular"> | <img src="docs/screenshots/posts-mobile.webp" width="170" alt="Posts DJ no celular"> | <img src="docs/screenshots/guardaroupa-mobile.webp" width="170" alt="Guarda-roupa no celular"> | <img src="docs/screenshots/zap-mobile.webp" width="170" alt="Zap no celular"> |
+| <img src="docs/screenshots/hoje-mobile.webp" width="170" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="170" alt="Mídia kit no celular"> | <img src="docs/screenshots/eventos.webp" width="170" alt="Eventos no celular"> | <img src="docs/screenshots/guardaroupa-mobile.webp" width="170" alt="Guarda-roupa no celular"> | <img src="docs/screenshots/zap-mobile.webp" width="170" alt="Zap no celular"> |
 
 ## Como roda
 
@@ -426,7 +432,9 @@ e os dados/segredos devem ser mantidos no volume persistente.
   publicar/tirar sem apagar. Também importa fotos do Google Drive.
 - **SoundCloud** — conta conectada, contadores do perfil e das faixas, e envio de mix
   sem base64 (stream até 4 GB).
-- **Posts DJ** — post novo no Feed de `anabastos.me/dj`: campos do site, mídia no NAS,
+- **Música** — aba nova: sub-abas **DJ** (SoundCloud, mídia kit, eventos) e **Tabs**.
+  A aba **Posts DJ** foi removida (o Eventos publica o post), mas os endpoints
+  `POST /api/posts/*` seguem no servidor:
   capa e publicação por PR (com o mesmo merge de `eventos.json` da aba Eventos).
 - **Tabs** — tabs de violão, sheets de teclado e cifras de ukulele: link ou PDF
   (no NAS), com filtro por tags.
@@ -469,12 +477,12 @@ media/       originais — imagens, vídeos, áudios
 - Token do GitHub: `/opt/data/secrets/github-token` (escopo `repo`), usado pela
   API REST — o container não precisa do `gh` no PATH.
 
-## Posts DJ (aba `posts`)
+## Posts (`posts.py`) — backend do Eventos
 
 `posts.py` · dados em `data/posts/<id>/` (`post.json` + `media/`, `QG_POSTS_DIR` move).
 
-O post é o mesmo registro do evento (`title`, `date`, `site`, `media`, `publish`), de
-propósito: a publicação usa `events.publish_record()` e `events.build_entry()`, então
+Sem aba própria desde que o Eventos absorveu a publicação. O post é o mesmo registro
+do evento (`title`, `date`, `site`, `media`, `publish`), de propósito: a publicação usa `events.publish_record()` e `events.build_entry()`, então
 existe **um** código de PR no app. O que ele não tem é agenda, duração, caderno e
 referências — é só o que o site lê.
 

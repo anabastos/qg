@@ -822,3 +822,12 @@ input[type="file"]::file-selector-button:hover {
   .td-card { max-width: none; }
   .td-grid { grid-template-columns: 1fr; }
 }
+
+.todo .ta-pic { font-size: 14px; margin-right: 6px; filter: saturate(.95); }
+
+/* ------------------------------------------------------- Música: sub-abas */
+.music { display: flex; flex-direction: column; gap: 10px; }
+.music-body { display: flex; flex-direction: column; gap: 10px; }
+.subbar { display: flex; gap: 8px; flex-wrap: wrap; }
+.subbar .chip { font-size: 12.5px; }
+.dj-pane { display: flex; flex-direction: column; gap: 10px; }

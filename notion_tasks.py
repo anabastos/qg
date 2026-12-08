@@ -74,9 +74,11 @@ def refresh(max_age_min: float = 5, force: bool = False) -> bool:
     for page in pages:
         if page.get("in_trash") or page.get("archived"):
             continue
+        icon = page.get("icon") or {}
         row = {
             "id": (page.get("id") or "").replace("-", ""),
             "name": notion_api.prop_name(page) or "(sem nome)",
+            "icon": icon.get("emoji") if icon.get("type") == "emoji" else None,
             "status": notion_api.prop_status(page),
             "start": notion_api.prop_date(page, "Início"),
             "end": notion_api.prop_date(page, "Fim"),
@@ -227,6 +229,7 @@ def build(today: date | None = None) -> dict:
             cards.append({
                 "id": parent.get("id"),
                 "name": parent.get("name"),
+                "icon": parent.get("icon"),
                 "status": status,
                 "start": parent.get("start"),
                 "end": parent.get("end"),

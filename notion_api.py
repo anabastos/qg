@@ -76,6 +76,11 @@ def _request(method: str, path: str, payload: dict | None = None) -> dict:
                 return json.loads(raw or b"{}")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:400]
+            if exc.code == 404 and "/data_sources/" in path:
+                raise NotionError(
+                    "a integração do Notion não tem acesso ao board TO DO — no Notion, "
+                    "abre o database TO DO → '...' → Connections → adiciona a integração "
+                    "\"hermes\" (ou em notion.so/my-integrations → hermes → Access)", 503) from exc
             if exc.code == 429 or exc.code >= 500:
                 last = NotionError(f"Notion {exc.code}: {detail}", 502)
                 time.sleep(0.8 * (attempt + 1))

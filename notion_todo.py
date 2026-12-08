@@ -80,8 +80,17 @@ def _sort_key(item: dict) -> tuple:
             item["text"].lower())
 
 
+def _icon(page: dict) -> str:
+    """Emoji do ícone da página (as páginas pai têm emoji; as tarefas quase nunca)."""
+    icon = page.get("icon") or {}
+    if icon.get("type") == "emoji":
+        return icon.get("emoji") or ""
+    return ""
+
+
 def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict]:
     parents = {p.get("id"): notion_api.prop_name(p) for p in pages}
+    parent_icons = {p.get("id"): _icon(p) for p in pages if _icon(p)}
     items = []
     for page in pages:
         if notion_api.prop_status(page) == "Done":
@@ -104,6 +113,7 @@ def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict
             "fast": bool(((page.get("properties") or {}).get("Fast") or {}).get("checkbox")),
             "parent": parents.get(parent_ids[0]) if parent_ids else None,
             "parent_id": parent_ids[0] if parent_ids else None,
+            "parent_icon": parent_icons.get(parent_ids[0]) if parent_ids else None,
             "url": page.get("url"),
         })
     items.sort(key=_sort_key)
@@ -248,6 +258,7 @@ def detail(tid: str) -> dict:
             "category": [c for c in cats if c],
             "parent_id": parent_ids[0] if parent_ids else None,
             "parent_name": next((i["parent"] for i in items if i["id"] == pid), None),
+            "parent_icon": next((i.get("parent_icon") for i in items if i["id"] == pid), None),
             "fast": notion_api.prop_check(page, "Fast"),
             "blocked": blocked,
             "note": notion_api.prop_text(page),
