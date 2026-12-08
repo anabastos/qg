@@ -42,6 +42,62 @@
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
+  // confirmação antes de marcar feito (clique acidental no QG)
+  function askConfirm(title, message, okLabel) {
+    return new Promise((resolve) => {
+      const back = el('div', 'modal-back');
+      const box = el('div', 'modal');
+      box.innerHTML = `<div class="modal-title">${esc(title)}</div>
+        <div class="modal-body">${esc(message)}</div>`;
+      const row = el('div', 'modal-actions');
+      const no = el('button', 'chip', 'cancelar');
+      const yes = el('button', 'chip neon', okLabel || 'confirmar');
+      row.appendChild(no); row.appendChild(yes);
+      box.appendChild(row);
+      back.appendChild(box);
+      document.body.appendChild(back);
+      requestAnimationFrame(() => back.classList.add('on'));
+      const onKey = (ev) => { if (ev.key === 'Escape') done(false); };
+      const done = (value) => {
+        back.classList.remove('on');
+        setTimeout(() => back.remove(), 180);
+        document.removeEventListener('keydown', onKey);
+        resolve(value);
+      };
+      no.addEventListener('click', () => done(false));
+      yes.addEventListener('click', () => done(true));
+      back.addEventListener('click', (ev) => { if (ev.target === back) done(false); });
+      document.addEventListener('keydown', onKey);
+      yes.focus();
+    });
+  }
+
+  function toast(msg, kind) {
+    const t = el('div', 'toast' + (kind ? ' ' + kind : ''));
+    t.textContent = msg;
+    document.body.appendChild(t);
+    requestAnimationFrame(() => t.classList.add('on'));
+    setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 300); }, 4200);
+  }
+
+  async function notionMarkDone(payload) {
+    try {
+      const res = await fetch(API + '/notion/done', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!data.ok) {
+        toast('Notion: ' + (data.error || 'não deu pra marcar'), 'pink');
+        return false;
+      }
+      return true;
+    } catch (e) {
+      toast('Notion: falha de rede', 'pink');
+      return false;
+    }
+  }
+
   let STATE = null;
   let TAB = 'hoje';
   let CAIXA_VIEW = 'mail';
@@ -185,7 +241,7 @@
     }
     const view = {
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
-      tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
+      tarefas: renderTarefas, kanban: renderKanban, transitos: renderTransitos, caixa: renderCaixa,
       eventos: renderEventos, tabs: renderTabs, roteiros: renderWriter,
       midia: renderMidiaKit, soundcloud: renderSoundCloudTab, posts: renderPosts,
       guardaroupa: renderGuardaRoupa, zap: renderZap,
@@ -338,6 +394,9 @@
     }
     mid.appendChild(tcard);
     main.appendChild(mid);
+
+    // linha 2.5: plano do Notion (pai + data + fast)
+    main.appendChild(homeNotionCard());
 
     // linha 3: caixa
     const box = el('div', 'card');
@@ -706,6 +765,11 @@
       row.addEventListener('click', async () => {
         if (t.pending) return;
         if (row.dataset.suppressClick) return;   // acabou de arrastar
+        const markingDone = !t.done;
+        if (markingDone) {
+          const ok = await askConfirm('marcar como feita?', mainTxt, 'marcar feita');
+          if (!ok) return;
+        }
         t.pending = true;
         row.classList.add('pending');
         try {
@@ -714,7 +778,12 @@
             body: JSON.stringify({ id: t.id, done: !t.done }),
           });
           const data = await res.json();
-          if (data.ok) { STATE.todos = data.todos; render(); return; }
+          if (data.ok) {
+            STATE.todos = data.todos;
+            render();
+            if (markingDone) notionMarkDone({ text: mainTxt });
+            return;
+          }
           alert(data.error || 'não deu');
         } catch (e) { alert('falha de rede'); }
         t.pending = false;
@@ -877,6 +946,121 @@
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     if (TODO_ADD_OPEN) setTimeout(() => input.focus(), 30);
     return box;
+  }
+
+  // --------------------------------------------------------- Notion · plano
+  const NOTION_BUCKET_CHIP = {
+    hoje: 'neon', 'amanhã': 'cyan', atrasada: 'pink',
+    'esta semana': 'orchid', depois: 'moss', 'sem data': '',
+  };
+
+  function notionRange(t) {
+    const d = (v) => (v ? v.slice(8, 10) + '/' + v.slice(5, 7) : '');
+    if (t.start && t.end && t.start !== t.end) return d(t.start) + '→' + d(t.end);
+    if (t.end) return d(t.end);
+    if (t.start) return 'início ' + d(t.start);
+    return '';
+  }
+
+  function notionTaskRow(t) {
+    const a = document.createElement('a');
+    a.className = 'nt' + (t.fast ? ' is-fast' : '');
+    a.href = t.url || '#';
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.innerHTML = `<span class="nt-title">${esc(t.name)}</span>
+      ${t.parent ? `<span class="nt-parent">${esc(t.parent)}</span>` : '<span class="nt-parent dim">sem pai</span>'}
+      ${t.fast ? '<span class="chip neon nt-fast">⚡ fast</span>' : ''}
+      ${t.bucket && t.bucket !== 'sem data' ? `<span class="chip ${NOTION_BUCKET_CHIP[t.bucket] || ''} nt-bucket">${esc(t.bucket)}</span>` : ''}
+      ${notionRange(t) ? `<span class="nt-date">${esc(notionRange(t))}</span>` : ''}`;
+    const done = document.createElement('button');
+    done.type = 'button';
+    done.className = 'nt-done';
+    done.title = 'marcar como feita no Notion';
+    done.textContent = '✓';
+    done.addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const ok = await askConfirm('marcar como feita?', t.name, 'marcar feita');
+      if (!ok) return;
+      done.disabled = true;
+      if (await notionMarkDone({ id: t.id })) {
+        const fresh = await fetchState();
+        if (fresh) { STATE = fresh; render(); }
+      } else {
+        done.disabled = false;
+      }
+    });
+    a.appendChild(done);
+    return a;
+  }
+
+  function homeNotionCard() {
+    const n = STATE.notion || {};
+    const card = el('div', 'card');
+    card.style.marginTop = '12px';
+    const tasks = (n.tasks || []).slice(0, 8);
+    card.innerHTML = `<div class="row spread wrap"><h2>Plano · Notion</h2>
+      <span class="small dim">${n.synced_at ? 'sync ' + esc(String(n.synced_at).slice(11, 16)) : 'sem sync'}</span></div>`;
+    if (!n.ok || !tasks.length) {
+      card.appendChild(el('div', 'empty', n.error ? 'Notion: ' + n.error : 'Nenhuma tarefa com tarefa pai ainda.'));
+      return card;
+    }
+    const list = el('div', 'list');
+    for (const t of tasks) list.appendChild(notionTaskRow(t));
+    card.appendChild(list);
+    const foot = el('div', 'row spread');
+    foot.style.marginTop = '10px';
+    foot.innerHTML = `<span class="small dim">${n.counts?.total || 0} tarefas · ${n.counts?.today || 0} pra hoje${n.counts?.late ? ` · ${n.counts.late} atrasada(s)` : ''}</span>`;
+    const go = el('button', 'chip', 'kanban →');
+    go.addEventListener('click', () => {
+      const b = document.querySelector('.tab[data-tab="kanban"]');
+      if (b) b.click();
+    });
+    foot.appendChild(go);
+    card.appendChild(foot);
+    return card;
+  }
+
+  function renderKanban(main) {
+    const n = STATE.notion || {};
+    const head = el('div', 'card');
+    head.innerHTML = `<div class="row spread wrap"><h2>Kanban · Notion</h2>
+      <span class="small dim">${n.synced_at ? 'sync ' + esc(String(n.synced_at).slice(0, 16).replace('T', ' ')) : 'sem sync'} · read-only</span></div>
+      <div class="small muted" style="margin-top:6px">pais agrupados por Status; rápido no topo, depois pai em andamento → agendado → resto</div>`;
+    main.appendChild(head);
+    if (!n.ok && !(n.kanban || []).length) {
+      head.appendChild(el('div', 'empty', n.error || 'nada sincronizado ainda'));
+      return;
+    }
+    const board = el('div', 'kb-board');
+    for (const col of (n.kanban || [])) {
+      const c = el('div', 'kb-col');
+      c.innerHTML = `<div class="kb-head">${esc(col.status)} <b>${col.count}</b></div>`;
+      for (const p of col.cards) {
+        const box = el('div', 'kb-card' + (p.status === 'In progress' ? ' is-hot' : ''));
+        const range = [p.start ? String(p.start).slice(0, 10) : '', p.end ? String(p.end).slice(0, 10) : '']
+          .filter(Boolean).join(' → ');
+        box.innerHTML = `<div class="kb-name">${esc(p.name)}</div>
+          ${range ? `<div class="kb-range">${esc(range)}</div>` : ''}
+          <div class="kb-meta">${p.open} aberta(s) · ${p.total} no total</div>`;
+        if ((p.children || []).length) {
+          const kids = el('div', 'kb-kids');
+          for (const t of p.children.slice(0, 4)) {
+            kids.appendChild(el('div', 'kb-kid',
+              `<span class="kb-kid-name">${esc(t.name)}</span>
+               ${t.fast ? '<span class="chip neon">⚡</span>' : ''}
+               ${t.bucket && t.bucket !== 'sem data' ? `<span class="chip ${NOTION_BUCKET_CHIP[t.bucket] || ''}">${esc(t.bucket)}</span>` : ''}`));
+          }
+          if (p.children.length > 4) kids.appendChild(el('div', 'small dim', `+${p.children.length - 4}`));
+          box.appendChild(kids);
+        }
+        c.appendChild(box);
+      }
+      if (!col.cards.length) c.appendChild(el('div', 'empty', '—'));
+      board.appendChild(c);
+    }
+    main.appendChild(board);
   }
 
   function renderTarefas(main) {

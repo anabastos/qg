@@ -40,6 +40,8 @@ if HERE not in sys.path:
 
 import auth  # noqa: E402
 import collector  # noqa: E402
+import notion_tasks  # noqa: E402
+import notion_api  # noqa: E402
 import events as events_mod  # noqa: E402
 import posts as posts_mod  # noqa: E402
 import sheets as sheets_mod  # noqa: E402
@@ -327,7 +329,15 @@ class Handler(BaseHTTPRequestHandler):
                 snap["todos"] = collector.build_todos()
             except Exception as exc:  # noqa: BLE001
                 log(f"todo live falhou: {exc}")
+            # o plano do Notion também é lido do snapshot local a cada chamada
+            try:
+                snap["notion"] = notion_tasks.build()
+            except Exception as exc:  # noqa: BLE001
+                log(f"notion live falhou: {exc}")
             return self._json(snap)
+
+        if path == "/api/notion":
+            return self._json(notion_tasks.build())
 
         if path == "/api/session":
             return self._json({"email": email, "auth": auth.status(),
@@ -489,6 +499,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True, "generated_at": snap.get("generated_at"),
                                "build_seconds": snap.get("build_seconds"),
                                "errors": snap.get("errors")})
+
+        if path == "/api/notion/done":
+            payload = body or {}
+            pid = str(payload.get("id") or "").strip()
+            if not pid and payload.get("text"):
+                match = notion_tasks.find_task(payload["text"])
+                if not match:
+                    # item do .md sem par no Notion: nada a fazer, e não é erro
+                    return self._json({"ok": True, "skipped": True})
+                pid = str(match.get("id") or "")
+            if not pid:
+                return self._json({"ok": False, "error": "id da tarefa faltando"}, 400)
+            try:
+                notion_api.mark_done(pid)
+                return self._json({"ok": True, "id": pid})
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            except RuntimeError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 502)
 
         if path == "/api/todo/toggle":
             return self.todo_toggle(body)
