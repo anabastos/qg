@@ -169,6 +169,8 @@
       if (TAB === 'tabs' && SH.mounted && SH.loaded) return;
       if (TAB === 'roteiros' && WR.mounted && WR.loaded) return;
       if (TAB === 'midia' && MK.mounted && MK.loaded) return;
+      if (TAB === 'soundcloud' && SC.loaded) return;
+      if (TAB === 'posts' && PS.mounted && PS.loaded) return;
       if (TAB === 'guardaroupa' && WH.mounted && WH.loaded) return;
       if (TAB === 'zap' && ZAP.mounted && ZAP.loaded) return;
     }
@@ -185,7 +187,8 @@
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
       tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
       eventos: renderEventos, tabs: renderTabs, roteiros: renderWriter,
-      midia: renderMidiaKit, guardaroupa: renderGuardaRoupa, zap: renderZap,
+      midia: renderMidiaKit, soundcloud: renderSoundCloudTab, posts: renderPosts,
+      guardaroupa: renderGuardaRoupa, zap: renderZap,
     }[TAB];
     view(main);
     $('#footer').textContent = 'QG · dados de ' + (STATE.generated_at || '').slice(11, 16) +
@@ -2894,7 +2897,7 @@
       SC.loaded = true;
     } finally {
       SC.loading = false;
-      mkRender();
+      scRender();
     }
   }
 
@@ -2955,13 +2958,13 @@
     disconnect.disabled = SC.busy;
     disconnect.addEventListener('click', async () => {
       if (!confirm('Desconectar o SoundCloud deste app?')) return;
-      SC.busy = true; SC.status = 'desconectando…'; mkRender();
+      SC.busy = true; SC.status = 'desconectando…'; scRender();
       try {
         await scPost('disconnect', {});
         SC.connected = false; SC.profile = null; SC.tracks = [];
         SC.status = 'SoundCloud desconectado.';
       } catch (e) { SC.status = '⚠️ ' + e.message; }
-      SC.busy = false; mkRender();
+      SC.busy = false; scRender();
     });
     accountRow.appendChild(disconnect); account.appendChild(accountRow);
     const stats = el('div', 'sc-stats');
@@ -3005,12 +3008,12 @@
     upload.addEventListener('submit', async (event) => {
       event.preventDefault();
       const selected = file.files && file.files[0];
-      if (!selected) { SC.status = 'Escolha um arquivo de áudio.'; mkRender(); return; }
+      if (!selected) { SC.status = 'Escolha um arquivo de áudio.'; scRender(); return; }
       const uploadMeta = { title: title.value.trim(), description: description.value,
         genre: genre.value.trim(), tag_list: tags.value.trim(), sharing: sharing.value };
-      SC.busy = true; SC.status = 'preparando ' + selected.name + '…'; mkRender();
+      SC.busy = true; SC.status = 'preparando ' + selected.name + '…'; scRender();
       try {
-        SC.status = 'enviando para o SoundCloud…'; mkRender();
+        SC.status = 'enviando para o SoundCloud…'; scRender();
         const params = new URLSearchParams({ ...uploadMeta, filename: selected.name });
         const response = await fetch(API + '/soundcloud/upload?' + params.toString(), {
           method: 'POST', headers: { 'Content-Type': selected.type || 'application/octet-stream' },
@@ -3025,7 +3028,7 @@
           String(t.urn || t.id) !== String(result.track.urn || result.track.id)));
         SC.loaded = true;
       } catch (e) { SC.status = '⚠️ ' + e.message; }
-      SC.busy = false; mkRender();
+      SC.busy = false; scRender();
     });
     section.appendChild(upload);
 
@@ -3084,6 +3087,19 @@
     const main = $('#main');
     main.innerHTML = '';
     renderMidiaKit(main);
+  }
+
+  // O SoundCloud saiu do mídia kit: cada um re-renderiza a própria aba.
+  function scRender() {
+    if (TAB !== 'soundcloud') return;
+    const main = $('#main');
+    main.innerHTML = '';
+    renderSoundCloudTab(main);
+  }
+
+  function renderSoundCloudTab(main) {
+    SC.mounted = true;
+    main.appendChild(renderSoundCloud());
   }
 
   const mkSize = (n) => {
@@ -3175,7 +3191,6 @@
       'também dá pra jogar arquivo direto na pasta do NAS e clicar em escanear'));
     head.appendChild(acts);
 
-    main.appendChild(renderSoundCloud());
     if (MK.status) head.appendChild(el('div', 'banner ok', esc(MK.status)));
     main.appendChild(head);
 
@@ -3869,6 +3884,343 @@
   }
 
 
+  // -------------------------------------------------------------- posts DJ
+  // Aba própria pra jogar post no Feed do anabastos.me/dj: só o que o site lê
+  // (dj/content/eventos.json) + mídia no NAS. Publicar abre PR, nunca push.
+  const PS = { list: [], site: {}, tags: [], loaded: false, loading: false,
+    mounted: false, open: null, busy: '', status: '' };
+
+  const psUrl = (post, filename) => BASE + '/api/posts/media/' +
+    encodeURIComponent(post.id) + '/' + encodeURIComponent(filename) +
+    (QG_TOKEN ? '?t=' + encodeURIComponent(QG_TOKEN) : '');
+
+  async function psLoad() {
+    const res = await fetch(API + '/posts', { headers: { Accept: 'application/json' } });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    PS.list = data.posts || [];
+    PS.tags = data.content_tags || [];
+    PS.site = data.site || {};
+  }
+
+  async function psApi(path, body) {
+    const res = await fetch(API + '/posts' + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    if (data.posts) PS.list = data.posts;
+    return data;
+  }
+
+  function psRender() {
+    if (TAB !== 'posts') return;
+    const main = $('#main');
+    main.innerHTML = '';
+    renderPosts(main);
+  }
+
+  function renderPosts(main) {
+    PS.mounted = true;
+    if (!PS.loaded && !PS.loading) {
+      PS.loading = true;
+      psLoad().then(() => { PS.loaded = true; PS.loading = false; psRender(); })
+        .catch((e) => {
+          PS.loading = false;
+          main.innerHTML = '';
+          main.appendChild(el('div', 'banner', '⚠️ ' + esc(e.message || String(e))));
+        });
+    }
+    if (!PS.loaded) {
+      main.appendChild(el('div', 'card',
+        '<div class="skel" style="width:34%"></div><div class="skel" style="width:62%"></div>' +
+        '<div class="skel" style="width:26%"></div>'));
+      return;
+    }
+    if (PS.status) {
+      main.appendChild(el('div', 'banner ' + (PS.status.startsWith('✓') ? 'ok' : ''), esc(PS.status)));
+    }
+    main.appendChild(psForm(null));
+    if (PS.open) main.appendChild(psForm(PS.open));
+    main.appendChild(psList());
+  }
+
+  function psList() {
+    const card = el('div', 'card');
+    card.appendChild(el('h3', '', '🗂 Posts (' + PS.list.length + ')'));
+    if (!PS.list.length) {
+      card.appendChild(el('div', 'empty', 'Nenhum post ainda — o primeiro sai aí em cima.'));
+    }
+    const box = el('div', 'list');
+    PS.list.forEach((p) => {
+      const item = el('div', 'item ev-item' + (PS.open && PS.open.id === p.id ? ' on' : ''));
+      const d = (p.date || '').split('-');
+      item.appendChild(el('div', 'when', (d.length === 3 ? d[2] + '/' + d[1] : '') +
+        '<div class="tiny dim">' + esc((p.content || []).join(' · ')) + '</div>'));
+      const what = el('div', 'what');
+      what.appendChild(el('b', '', esc(p.title || '(sem título)')));
+      const bits = [];
+      if (p.local) bits.push(p.local);
+      if ((p.genero || []).length) bits.push(p.genero.join(', '));
+      const nm = (p.media || []).length;
+      if (nm) bits.push(nm + ' arquivo' + (nm > 1 ? 's' : ''));
+      if (p.publish && p.publish.pr) bits.push('PR aberto');
+      what.appendChild(el('div', 'meta', esc(bits.join(' · '))));
+      item.appendChild(what);
+      item.appendChild(el('span', 'tiny dim', '›'));
+      item.addEventListener('click', () => {
+        PS.open = (PS.open && PS.open.id === p.id) ? null : p;
+        PS.status = '';
+        psRender();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      box.appendChild(item);
+    });
+    card.appendChild(box);
+    card.appendChild(el('div', 'tiny dim',
+      'Vai pro Feed do site por PR em ' +
+      esc((PS.site && PS.site.repo) || 'anabastos/anabastos.github.io') +
+      ' · mídia fica no NAS em data/posts/&lt;id&gt;/media'));
+    return card;
+  }
+
+  function psForm(post) {
+    const isNew = !post;
+    const card = el('div', 'card' + (isNew ? '' : ' ev-detail'));
+    const row = el('div', 'row spread wrap');
+    row.appendChild(el('h3', '', isNew ? '➕ Post novo no Feed' : '✏️ ' + esc(post.title || 'post')));
+    if (!isNew) {
+      const close = el('button', 'btn-sm', 'fechar ×');
+      close.addEventListener('click', () => { PS.open = null; PS.status = ''; psRender(); });
+      row.appendChild(close);
+    }
+    card.appendChild(row);
+    card.appendChild(el('div', 'tiny dim', isNew
+      ? 'Vai pro Feed de anabastos.me/dj. Publicar abre um PR — o site só muda depois do merge.'
+      : 'Publicar de novo atualiza a mesma entrada, no mesmo PR.'));
+
+    const values = post || { title: '', date: (STATE && STATE.date) || '', genero: [],
+      content: ['post'], instagram: '', youtube: '', soundcloud: '', local: '' };
+    const form = el('div', 'ev-form');
+    const t = evInput('text', values.title || '', 'ex.: Sirikutico · Edição 2');
+    const d = evInput('date', String(values.date || '').slice(0, 10), null);
+    const g = evInput('text', (values.genero || []).join(', '), 'ex.: Drum n Bass, UK Garage');
+    const l = evInput('text', values.local || '', 'ex.: R Boraceia 176 — Barra Funda');
+    form.appendChild(evField('Título', t, 'wide'));
+    form.appendChild(evField('Data', d));
+    form.appendChild(evField('Gêneros (vírgula)', g));
+    form.appendChild(evField('Local', l, 'wide'));
+    const sI = evInput('text', values.instagram || '', 'https://instagram.com/p/…');
+    const sY = evInput('text', values.youtube || '', 'https://youtu.be/…');
+    const sS = evInput('text', values.soundcloud || '', 'https://soundcloud.com/djrambda/…');
+    form.appendChild(evField('Instagram', sI, 'wide'));
+    form.appendChild(evField('YouTube', sY, 'wide'));
+    form.appendChild(evField('SoundCloud', sS, 'wide'));
+    card.appendChild(form);
+
+    const chips = {};
+    (values.content || []).forEach((c) => { chips[c] = true; });
+    const tags = (PS.tags && PS.tags.length) ? PS.tags : ['post'];
+    const chipsRow = el('div', 'row wrap ev-chips');
+    chipsRow.appendChild(el('span', 'field-label', 'conteúdo'));
+    tags.forEach((tag) => {
+      const c = el('button', 'chip toggle' + (chips[tag] ? ' on' : ''), esc(tag));
+      c.type = 'button';
+      c.addEventListener('click', () => {
+        chips[tag] = !chips[tag];
+        c.classList.toggle('on', chips[tag]);
+      });
+      chipsRow.appendChild(c);
+    });
+    card.appendChild(chipsRow);
+
+    const collect = () => ({
+      title: t.value.trim(), date: d.value, local: l.value.trim(),
+      genero: g.value, content: tags.filter((x) => chips[x]),
+      instagram: sI.value, youtube: sY.value, soundcloud: sS.value,
+    });
+
+    if (!isNew) {
+      const grid = el('div', 'ev-thumbs');
+      (post.media || []).forEach((m) => {
+        const box = el('div', 'ev-thumb' + (post.cover === m.filename ? ' ps-capa' : ''));
+        if (m.kind === 'image') {
+          const img = document.createElement('img');
+          img.src = psUrl(post, m.filename); img.alt = m.filename;
+          img.loading = 'lazy';
+          box.appendChild(img);
+        } else if (m.kind === 'video') {
+          const v = document.createElement('video');
+          v.src = psUrl(post, m.filename); v.controls = true; v.preload = 'metadata';
+          box.appendChild(v);
+        } else {
+          box.appendChild(el('div', 'ev-fileicon', m.kind === 'audio' ? '🎵' : '📄'));
+        }
+        const bar = el('div', 'ev-thumbbar');
+        bar.appendChild(el('span', 'tiny dim', esc(m.filename)));
+        if (m.kind === 'image') {
+          const capBtn = el('button', 'btn-x', post.cover === m.filename ? '★' : '☆');
+          capBtn.title = 'usar como capa no site';
+          capBtn.addEventListener('click', async () => {
+            try {
+              const out = await psApi('/update', Object.assign(collect(),
+                { id: post.id, cover: m.filename }));
+              PS.open = out.post;
+              PS.status = '✓ capa: ' + m.filename;
+            } catch (e) { PS.status = '⚠️ ' + e.message; }
+            psRender();
+          });
+          bar.appendChild(capBtn);
+        }
+        const del = el('button', 'btn-x', '×');
+        del.title = 'remover';
+        del.addEventListener('click', async () => {
+          try {
+            const out = await psApi('/media/delete', { id: post.id, filename: m.filename });
+            PS.open = out.post;
+            PS.status = '✓ arquivo removido';
+          } catch (e) { PS.status = '⚠️ ' + e.message; }
+          psRender();
+        });
+        bar.appendChild(del);
+        box.appendChild(bar);
+        grid.appendChild(box);
+      });
+      if (!(post.media || []).length) grid.appendChild(el('div', 'empty', 'Sem mídia ainda.'));
+      card.appendChild(grid);
+    }
+
+    const up = document.createElement('input');
+    up.type = 'file'; up.multiple = true; up.className = 'ev-file';
+    up.accept = 'image/*,video/*';
+    up.addEventListener('change', async () => {
+      const files = Array.prototype.slice.call(up.files || []);
+      if (!files.length) return;
+      if (isNew && !t.value.trim()) {
+        PS.status = '⚠️ dá um título antes de subir a mídia';
+        psRender();
+        return;
+      }
+      PS.busy = 'upload';
+      try {
+        let target = post;
+        if (!target) {
+          target = (await psApi('/create', collect())).post;
+          psLoad();
+        }
+        let ok = 0;
+        for (const f of files) {
+          PS.status = 'enviando ' + f.name + '…';
+          psRender();
+          const b64 = await new Promise((resolve, reject) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
+            fr.onerror = reject;
+            fr.readAsDataURL(f);
+          });
+          const out = await psApi('/media', { id: target.id, filename: f.name, data: b64 });
+          target = out.post;
+          ok += 1;
+        }
+        PS.open = PS.list.find((p) => p.id === target.id) || target;
+        PS.status = '✓ ' + ok + ' arquivo(s) no post';
+      } catch (e) { PS.status = '⚠️ ' + e.message; }
+      PS.busy = '';
+      psRender();
+    });
+    const upRow = el('div', 'row wrap ev-actions');
+    upRow.appendChild(up);
+    upRow.appendChild(el('span', 'tiny dim',
+      isNew ? 'escolher imagem já cria o post e sobe os arquivos' : 'flyer, foto ou vídeo curto'));
+    card.appendChild(upRow);
+
+    const acts = el('div', 'row wrap ev-actions');
+    if (isNew) {
+      const create = el('button', 'btn-neon', PS.busy === 'create' ? 'salvando…' : 'Salvar post');
+      create.disabled = !!PS.busy;
+      create.addEventListener('click', async () => {
+        if (PS.busy) return;
+        if (!t.value.trim()) { PS.status = '⚠️ dá um título pro post'; psRender(); return; }
+        PS.busy = 'create';
+        try {
+          const out = await psApi('/create', collect());
+          PS.open = out.post;
+          PS.status = '✓ post salvo — agora dá pra subir flyer e publicar';
+        } catch (e) { PS.status = '⚠️ ' + e.message; }
+        PS.busy = '';
+        psRender();
+      });
+      acts.appendChild(create);
+      acts.appendChild(el('span', 'tiny dim', 'salva no NAS; publicar é o passo de baixo'));
+    } else {
+      const save = el('button', 'btn-sm', PS.busy === 'save' ? 'salvando…' : 'Salvar alterações');
+      save.disabled = !!PS.busy;
+      save.addEventListener('click', async () => {
+        if (PS.busy) return;
+        PS.busy = 'save';
+        try {
+          const out = await psApi('/update', Object.assign(collect(), { id: post.id }));
+          PS.open = out.post;
+          PS.status = '✓ alterações salvas';
+        } catch (e) { PS.status = '⚠️ ' + e.message; }
+        PS.busy = '';
+        psRender();
+      });
+      acts.appendChild(save);
+
+      const pub = el('button', 'btn-neon', PS.busy === 'publish' ? 'publicando…' : 'Publicar no site (PR)');
+      pub.disabled = !!PS.busy;
+      pub.addEventListener('click', async () => {
+        if (PS.busy) return;
+        PS.busy = 'publish';
+        PS.status = 'montando o PR…';
+        psRender();
+        try {
+          await psApi('/update', Object.assign(collect(), { id: post.id }));
+          const out = await psApi('/publish', { id: post.id });
+          PS.open = out.post;
+          const p = out.post.publish || {};
+          PS.status = '✓ PR ' + (p.number ? '#' + p.number : '') +
+            (p.action === 'atualizado' ? ' atualizado — ' : ' criado — ') + (p.pr || '');
+        } catch (e) { PS.status = '⚠️ ' + e.message; }
+        PS.busy = '';
+        psRender();
+      });
+      acts.appendChild(pub);
+
+      const del = el('button', 'btn-sm', 'apagar post');
+      del.disabled = !!PS.busy;
+      del.addEventListener('click', async () => {
+        if (!confirm('Apagar este post do QG? (a mídia vai pra lixeira)')) return;
+        try {
+          await psApi('/delete', { id: post.id });
+          PS.open = null;
+          PS.status = '✓ post apagado';
+        } catch (e) { PS.status = '⚠️ ' + e.message; }
+        psRender();
+      });
+      acts.appendChild(del);
+    }
+    card.appendChild(acts);
+
+    const pr = (post && post.publish) || {};
+    if (pr.pr) {
+      const line = el('div', 'small');
+      line.innerHTML = 'PR: <a href="' + esc(pr.pr) + '" target="_blank" rel="noreferrer">' +
+        esc(pr.pr) + '</a> · ' + esc(pr.action || '') + ' · ' + (pr.files || 0) + ' arquivo(s)' +
+        ((pr.skipped || []).length ? ' · fora do PR (>20 MB): ' + esc(pr.skipped.join(', ')) : '');
+      card.appendChild(line);
+    } else if (!isNew) {
+      card.appendChild(el('div', 'tiny dim', 'ainda não publicado no site'));
+    }
+    return card;
+  }
+
   $('#tabs').addEventListener('click', (ev) => {
     const b = ev.target.closest('.tab');
     if (!b) return;
@@ -3881,6 +4233,8 @@
     if (TAB !== 'roteiros') { WR.mounted = false; }
     else if (!WR.open) { WR.loaded = false; WR.loading = false; }
     if (TAB !== 'midia') { MK.mounted = false; } else { MK.loaded = false; MK.loading = false; }
+    if (TAB !== 'soundcloud') { SC.mounted = false; } else { SC.loaded = false; SC.loading = false; }
+    if (TAB !== 'posts') { PS.mounted = false; } else { PS.loaded = false; PS.loading = false; }
     if (TAB !== 'guardaroupa') { WH.mounted = false; } else { WH.loaded = false; WH.loading = false; }
     if (TAB !== 'zap') { ZAP.mounted = false; } else { ZAP.loaded = false; ZAP.loading = false; }
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === b));

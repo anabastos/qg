@@ -505,53 +505,73 @@ def _gh_branch(repo: str, base: str, name: str) -> None:
         {"ref": f"refs/heads/{name}", "sha": head["object"]["sha"]})
 
 
-def build_entry(ev: dict, slug: str, files: dict[str, str]) -> dict:
-    """Monta a entrada de dj/content/eventos.json (mesmo schema do site)."""
-    site = dict(ev.get("site") or {})
+def build_entry(rec: dict, slug: str, files: dict[str, str]) -> dict:
+    """Monta a entrada de dj/content/eventos.json (mesmo schema do site).
+
+    `genero` e `content` saem sempre como lista: o script do site faz
+    `e.content.length` direto e quebra o Feed inteiro quando o campo falta.
+    """
+    site = dict(rec.get("site") or {})
     entry = {
-        "id": ev["id"],
-        "title": site.get("title") or ev.get("title", ""),
-        "date": site.get("date_text") or data_legivel(ev.get("date", "")),
-        "genero": [g for g in (site.get("genero") or []) if g],
-        "local": site.get("local") or ev.get("local", ""),
-        "content": [c for c in (site.get("content") or []) if c],
+        "id": rec["id"],
+        "title": site.get("title") or rec.get("title", ""),
+        "date": site.get("date_text") or data_legivel(rec.get("date", "")),
+        "genero": [str(g) for g in (site.get("genero") or []) if g],
+        "local": site.get("local") or rec.get("local", ""),
+        "content": [str(c) for c in (site.get("content") or []) if c],
     }
+    pics = [files[m["filename"]] for m in rec.get("media", [])
+            if m.get("kind") == "image" and m.get("filename") in files]
     cover = site.get("image") or ""
     if cover and cover in files:
         entry["image"] = files[cover]
-    video = next((m["filename"] for m in ev.get("media", [])
+        pics = [files[cover]] + [p for p in pics if p != files[cover]]
+    if len(pics) > 1:
+        entry["images"] = pics          # o site dá prioridade pra images[]
+    video = next((m["filename"] for m in rec.get("media", [])
                   if m.get("kind") == "video" and m["filename"] in files), "")
     if video:
         entry["video"] = files[video]
     for key in ("instagram", "youtube", "soundcloud"):
         if site.get(key):
             entry[key] = site[key]
-    return {k: v for k, v in entry.items() if v not in ("", [], None)}
+    return {k: v for k, v in entry.items()
+            if k in ("genero", "content") or v not in ("", [], None)}
 
 
 def publish(eid: str, cfg_site: dict) -> dict:
     """Cria/atualiza um PR com a mídia + a entrada nova em eventos.json."""
     ev = load(eid)
+    ev["publish"] = publish_record(ev, _ev_dir(eid), cfg_site, kind="evento")
+    _save(ev)
+    return load(eid)
+
+
+def publish_record(rec: dict, rec_dir: str, cfg_site: dict, kind: str = "evento") -> dict:
+    """Publica um registro (evento ou post do site) num PR; devolve o `publish`."""
     repo = cfg_site.get("site_repo") or "anabastos/anabastos.github.io"
     base = cfg_site.get("site_branch") or "master"
     json_path = cfg_site.get("site_json") or "dj/content/eventos.json"
     assets_dir = cfg_site.get("site_assets") or "dj/assets/eventos"
 
-    site = dict(ev.get("site") or {})
-    title = (site.get("title") or ev.get("title") or "").strip()
+    site = dict(rec.get("site") or {})
+    title = (site.get("title") or rec.get("title") or "").strip()
     if not title:
         raise ValueError("dá um título pro post antes de publicar")
-    slug = _slug(title)
-    pub = dict(ev.get("publish") or {})
-    branch = pub.get("branch") or f"evento/{slug}-{str(ev.get('date', '')).replace('-', '')}"
+    pub = dict(rec.get("publish") or {})
+    # o slug da pasta trava no primeiro publish: renomear o post depois não pode
+    # espalhar a mídia num diretório novo (arquivo duplicado no PR)
+    slug = pub.get("slug") or _slug(title)
+    pub["slug"] = slug
+    branch = pub.get("branch") or f"{kind}/{slug}-{str(rec.get('date', '')).replace('-', '')}"
     _gh_branch(repo, base, branch)
 
     # mídia: imagens sempre; vídeo/áudio só se couber no GitHub (20 MB)
     files: dict[str, str] = {}
     skipped: list[str] = []
-    for item in ev.get("media", []):
+    for item in rec.get("media", []):
         fname = item.get("filename", "")
-        src = os.path.join(_ev_dir(eid), "media", fname)
+        src = os.path.join(rec_dir, "media", fname)
         if not os.path.isfile(src):
             continue
         if item.get("kind") not in ("image", "video", "audio"):
@@ -563,10 +583,10 @@ def publish(eid: str, cfg_site: dict) -> dict:
         with open(src, "rb") as fh:
             content = fh.read()
         existing = _gh_file(repo, target, branch) or {}
-        _gh_put(repo, target, content, f"evento {slug}: {fname}", branch, existing.get("sha"))
+        _gh_put(repo, target, content, f"{kind} {slug}: {fname}", branch, existing.get("sha"))
         files[fname] = f"assets/eventos/{slug}/{fname}"
 
-    entry = build_entry(ev, slug, files)
+    entry = build_entry(rec, slug, files)
 
     current = _gh_file(repo, json_path, branch)
     if current:
@@ -574,7 +594,7 @@ def publish(eid: str, cfg_site: dict) -> dict:
         sha = current["sha"]
     else:
         data, sha = [], None
-    idx = next((i for i, e in enumerate(data) if isinstance(e, dict) and e.get("id") == ev["id"]), None)
+    idx = next((i for i, e in enumerate(data) if isinstance(e, dict) and e.get("id") == rec["id"]), None)
     if idx is None:
         data.append(entry)          # o site faz reverse(): o mais novo aparece primeiro
         action = "adicionado"
@@ -582,14 +602,16 @@ def publish(eid: str, cfg_site: dict) -> dict:
         data[idx] = entry
         action = "atualizado"
     body = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
-    _gh_put(repo, json_path, body.encode(), f"evento {slug}: {action} no site", branch, sha)
+    _gh_put(repo, json_path, body.encode(), f"{kind} {slug}: {action} no site", branch, sha)
 
     if not pub.get("pr"):
+        label = "Evento" if kind == "evento" else "Post"
         pr = _gh("POST", f"/repos/{repo}/pulls", {
-            "title": f"Evento: {title}",
+            "title": f"{label}: {title}",
             "head": branch,
             "base": base,
-            "body": ("Entrada nova em `eventos.json` criada pelo QG · aba Eventos.\n\n"
+            "body": (f"Entrada nova em `eventos.json` criada pelo QG · aba "
+                     f"{'Eventos' if kind == 'evento' else 'Posts DJ'}.\n\n"
                      f"- {entry.get('date', '')}\n- local: {entry.get('local', '—')}\n"
                      f"- gêneros: {', '.join(entry.get('genero') or []) or '—'}\n"
                      f"- conteúdo: {', '.join(entry.get('content') or []) or '—'}\n"
@@ -599,9 +621,7 @@ def publish(eid: str, cfg_site: dict) -> dict:
         pub["pr"] = pr.get("html_url", "")
         pub["number"] = pr.get("number")
 
-    pub.update({"branch": branch, "repo": repo, "published_at": _now_iso(),
+    pub.update({"branch": branch, "slug": slug, "repo": repo, "published_at": _now_iso(),
                 "entry": entry, "files": len(files), "skipped": skipped,
                 "action": action})
-    ev["publish"] = pub
-    _save(ev)
-    return load(eid)
+    return pub
