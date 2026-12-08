@@ -377,6 +377,9 @@ body.todo-dragging { user-select: none; -webkit-user-select: none; }
 .ev-fileicon { height: 110px; display: flex; align-items: center; justify-content: center; font-size: 28px; }
 .ev-thumbbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
 .ev-thumbbar .tiny { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* aba Posts DJ: post aberto na lista e capa escolhida */
+.ev-item.on { border-color: var(--neon); }
+.ev-thumb.ps-capa { border-color: var(--neon); box-shadow: 0 0 0 1px var(--neon) inset; }
 
 .ev-notes { min-height: 150px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 13.5px; line-height: 1.6; }
@@ -460,6 +463,7 @@ input[type="file"]::file-selector-button:hover {
 
 /* SoundCloud account and mix tools in the DJ tab */
 .sc-section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.sc-section:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .sc-section > .tiny { display: block; margin: 0 0 10px; }
 .sc-inner { margin-top: 10px; }
 .sc-connect { display: inline-block; margin-top: 10px; text-decoration: none; }

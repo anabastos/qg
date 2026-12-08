@@ -2,12 +2,13 @@
 
 App web pessoal da Ana, dentro de `https://app.portellolabs.co/qg`.
 
-Doze abas num lugar só: o dia (clima, roupa, agenda com hora de sair, ciclo,
+Quatorze abas num lugar só: o dia (clima, roupa, agenda com hora de sair, ciclo,
 trânsitos), tarefas, a caixa (e-mails + WhatsApp) e o **Zap** (as conversas inteiras
 do WhatsApp, para ler) — mais a parte de trabalho:
-**eventos** (agenda + mídia + post no site), **mídia kit** do site, **tabs/sheets**,
-**roteiros** escritos por conversa e o **guarda-roupa** (o Whering dela, com
-apagar/adicionar peça depois do login Google).
+**eventos** (agenda + mídia + post no site), a parte de DJ em **três abas** (mídia kit,
+SoundCloud e Posts DJ — o post novo no Feed), **tabs/sheets**, **roteiros** escritos
+por conversa e o **guarda-roupa** (o Whering dela, com apagar/adicionar peça depois do
+login Google).
 
 ## Telas
 
@@ -78,12 +79,29 @@ brainstorm com referências (Tidal, Spotify, YouTube, SoundCloud).
 
 ![Aba Eventos](docs/screenshots/eventos.webp)
 
-### DJ — o mídia kit do site
+### Mídia kit — o que o site mostra
 Logos, fotos, vídeos de festa e presskit numa pasta do NAS. Cada arquivo tem um
 **check "aparece no site"** (marcado por padrão) — desmarcar tira do site sem apagar
 nada, e tem "marcar/desmarcar todas" por categoria.
 
-![Aba Mídia](docs/screenshots/midia.webp)
+![Aba Mídia kit](docs/screenshots/midia.webp)
+
+### SoundCloud — conta, mixes e números
+Conta conectada, contadores atuais (seguidores, faixas, curtidas, reposts) e o envio
+de mix direto pro SoundCloud, sem sair do QG. Era um painel dentro da aba do mídia
+kit; virou aba própria porque são coisas diferentes: aqui mexe **na conta**, lá no
+mídia kit mexe **no que o site exibe**.
+
+![Aba SoundCloud](docs/screenshots/soundcloud.webp)
+
+### Posts DJ — post novo no Feed
+O caminho curto pra pôr um post na página: título, data, gêneros, local, links
+(Instagram, YouTube, SoundCloud), os chips de conteúdo (flyer, post, vídeo, foto, set
+recording, line-up) e a mídia. Escolher imagem já cria o post e sobe os arquivos; a
+estrela no card escolhe a **capa**. Publicar abre um **PR** em
+`dj/content/eventos.json` — nada vai direto pra `master`.
+
+![Aba Posts DJ](docs/screenshots/posts.webp)
 
 ### Guarda-roupa — o Whering aqui dentro
 As 165 peças do Whering da Ana (`anapbastos`) com miniatura, busca, filtro por
@@ -129,9 +147,9 @@ com separador de dia, nome de quem falou nos grupos, a formatação do WhatsApp
 
 ### No celular
 
-| Hoje | Mídia | Guarda-roupa | Zap |
-|---|---|---|---|
-| <img src="docs/screenshots/hoje-mobile.webp" width="180" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="180" alt="Mídia no celular"> | <img src="docs/screenshots/guardaroupa-mobile.webp" width="180" alt="Guarda-roupa no celular"> | <img src="docs/screenshots/zap-mobile.webp" width="180" alt="Zap no celular"> |
+| Hoje | Mídia kit | Posts DJ | Guarda-roupa | Zap |
+|---|---|---|---|---|
+| <img src="docs/screenshots/hoje-mobile.webp" width="170" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="170" alt="Mídia kit no celular"> | <img src="docs/screenshots/posts-mobile.webp" width="170" alt="Posts DJ no celular"> | <img src="docs/screenshots/guardaroupa-mobile.webp" width="170" alt="Guarda-roupa no celular"> | <img src="docs/screenshots/zap-mobile.webp" width="170" alt="Zap no celular"> |
 
 ## Como roda
 
@@ -246,10 +264,10 @@ thumbs/        webp 1400px (PIL) e poster de vídeo (ffmpeg)
   e editor por item (título/legenda/crédito/tags, publicar no site, ↑↓ ordem,
   abrir original, copiar link, remover → lixeira).
 
-### SoundCloud (aba `DJ`)
+### SoundCloud (aba `soundcloud`)
 
-O painel SoundCloud fica separado do mídia kit do site: conecta a conta, envia
-mixes e mostra os contadores atuais que a API oferece no perfil e nas faixas
+O painel SoundCloud é uma aba própria, separada do mídia kit do site: conecta a conta,
+envia mixes e mostra os contadores atuais que a API oferece no perfil e nas faixas
 (reproduções, curtidas, comentários e reposts). A API pública consultada não tem
 um endpoint de analytics histórico; o painel não promete alcance por período nem
 dados demográficos.
@@ -378,7 +396,7 @@ compatibilidade com o setup Hermes.
 | `QG_DAILY_DIR`, `QG_HEALTH_SCRIPTS` | sobrescrevem diretórios de fontes | abaixo de `QG_HERMES_DATA` |
 | `QG_TODO_FILE`, `QG_CHECKED_DIR`, `QG_EMAIL_SCRIPT` | arquivo/lista de tarefas e script de e-mail | abaixo de `QG_HERMES_DATA` |
 | `QG_WA_FILE`, `QG_WA_MEDIA_DIR` | histórico e mídia WhatsApp | `/opt/data/whatsapp-inbox/...` |
-| `QG_MEDIAKIT_DIR`, `QG_EVENTS_DIR`, `QG_SHEETS_DIR`, `QG_WRITER_DIR` | dados dessas abas | pasta local do projeto |
+| `QG_MEDIAKIT_DIR`, `QG_EVENTS_DIR`, `QG_POSTS_DIR`, `QG_SHEETS_DIR`, `QG_WRITER_DIR` | dados dessas abas | pasta local do projeto |
 | `QG_WARDROBE_DIR`, `QG_WHERING_TOKEN`, `QG_WHERING_SYNC` | espelho e sync do Whering | caminhos `/opt/data/...` |
 | `QG_GITHUB_TOKEN_FILE`, `QG_HERMES_TOKEN`, `QG_ENV_FILE` | token GitHub, espelho Hermes, arquivo env do writer | caminhos `/opt/data/...` |
 | `DEEPSEEK_API_KEY`, `GOOGLE_MAPS_API_KEY` | integrações externas | sem valor |
@@ -405,9 +423,13 @@ e os dados/segredos devem ser mantidos no volume persistente.
 - **Eventos** — cadastro de rolê (título, data, hora, duração, local), mídia no
   NAS, parâmetros do post e publicação em `anabastos.me/dj` por PR, com caderno
   de brainstorm e referências musicais (Tidal, Spotify, YouTube, SoundCloud).
-- **DJ** — mídia kit do site: logos, fotos, vídeos e presskit no NAS, dedupe por
-  sha256, miniaturas e um check por arquivo ("aparece no site", marcado por padrão)
-  pra publicar/tirar sem apagar. Também importa fotos do Google Drive.
+- **Mídia kit** — logos, fotos, vídeos e presskit no NAS, dedupe por sha256,
+  miniaturas e um check por arquivo ("aparece no site", marcado por padrão) pra
+  publicar/tirar sem apagar. Também importa fotos do Google Drive.
+- **SoundCloud** — conta conectada, contadores do perfil e das faixas, e envio de mix
+  sem base64 (stream até 4 GB).
+- **Posts DJ** — post novo no Feed de `anabastos.me/dj`: campos do site, mídia no NAS,
+  capa e publicação por PR (com o mesmo merge de `eventos.json` da aba Eventos).
 - **Tabs** — tabs de violão, sheets de teclado e cifras de ukulele: link ou PDF
   (no NAS), com filtro por tags.
 - **Roteiros** — content writer: projeto + conversa, e o roteiro em markdown vai
@@ -448,3 +470,27 @@ media/       originais — imagens, vídeos, áudios
   `note`) com ícone por plataforma. Nada disso é publicado no site.
 - Token do GitHub: `/opt/data/secrets/github-token` (escopo `repo`), usado pela
   API REST — o container não precisa do `gh` no PATH.
+
+## Posts DJ (aba `posts`)
+
+`posts.py` · dados em `data/posts/<id>/` (`post.json` + `media/`, `QG_POSTS_DIR` move).
+
+O post é o mesmo registro do evento (`title`, `date`, `site`, `media`, `publish`), de
+propósito: a publicação usa `events.publish_record()` e `events.build_entry()`, então
+existe **um** código de PR no app. O que ele não tem é agenda, duração, caderno e
+referências — é só o que o site lê.
+
+- `POST /api/posts/create|update|delete|media|media/delete|publish` e
+  `GET /api/posts` (lista + `content_tags` + repo do site); a mídia sai em
+  `GET /api/posts/media/<id>/<arquivo>` (cookie ou `?t=`, como a de evento).
+- **Mídia** em base64 (limite 60 MB/arquivo) no NAS; no publish só vão imagens (e
+  vídeo/áudio até 20 MB), o resto fica em `publish.skipped`.
+- **Publicação**: branch `post/<slug>-<aaaammdd>` em `site_repo`, mídia em
+  `dj/assets/eventos/<slug>/` e a entrada em `dj/content/eventos.json` (append, o site
+  faz `reverse()`), sempre por PR. Republicar atualiza a entrada pelo `id` no mesmo PR.
+- **Capa e galeria**: a estrela no card escolhe a capa (`image`). Com mais de uma
+  imagem publicada a entrada ganha `images[]` (o site dá prioridade e monta o grid).
+- O `slug` da pasta trava no primeiro publish (`publish.slug`): renomear o post depois
+  não espalha a mídia num diretório novo.
+- `genero` e `content` sempre saem como lista na entrada — o `dj/script.js` faz
+  `e.content.length` direto e um campo faltando quebrava o Feed inteiro.

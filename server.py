@@ -41,6 +41,7 @@ if HERE not in sys.path:
 import auth  # noqa: E402
 import collector  # noqa: E402
 import events as events_mod  # noqa: E402
+import posts as posts_mod  # noqa: E402
 import sheets as sheets_mod  # noqa: E402
 import writer as writer_mod  # noqa: E402
 import mediakit as mk_mod  # noqa: E402
@@ -293,13 +294,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/soundcloud/callback":
             qs = parse_qs(urlparse(self.path).query)
             if (qs.get("error") or [""])[0]:
-                return self._redirect(f"{BASE}/?tab=midia&soundcloud=error")
+                return self._redirect(f"{BASE}/?tab=soundcloud&soundcloud=error")
             try:
                 soundcloud_mod.finish_auth((qs.get("state") or [""])[0],
                                            (qs.get("code") or [""])[0])
-                return self._redirect(f"{BASE}/?tab=midia&soundcloud=connected")
+                return self._redirect(f"{BASE}/?tab=soundcloud&soundcloud=connected")
             except soundcloud_mod.SoundCloudError:
-                return self._redirect(f"{BASE}/?tab=midia&soundcloud=error")
+                return self._redirect(f"{BASE}/?tab=soundcloud&soundcloud=error")
 
         if path == "/api/soundcloud":
             return self._json(soundcloud_mod.status())
@@ -341,7 +342,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._redirect(f"{BASE}/login")
             return self.setup_page()
 
-        # arquivos (imagem de evento, PDF de tab): cookie OU token na query
+        # arquivos (imagem de evento/post, PDF de tab): cookie OU token na query
+        if path.startswith("/api/posts/media/"):
+            pid, _, fname = path[len("/api/posts/media/"):].partition("/")
+            return self.post_media(pid, fname)
         if path.startswith("/api/events/media/"):
             eid, _, fname = path[len("/api/events/media/"):].partition("/")
             return self.event_media(eid, fname)
@@ -398,6 +402,11 @@ class Handler(BaseHTTPRequestHandler):
                                                         "anabastos/anabastos.github.io"),
                                         "branch": CFG.get("site_branch", "master")}})
 
+
+        if path == "/api/posts":
+            return self._json({"ok": True, "posts": posts_mod.load_all(),
+                               "site": posts_mod.site_state(CFG),
+                               "content_tags": events_mod.CONTENT_TAGS})
 
         if path == "/api/sheets":
             return self._json({"ok": True, **sheets_mod.list_all()})
@@ -498,6 +507,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path.startswith("/api/events"):
             return self.events_post(path, body)
+
+        if path.startswith("/api/posts"):
+            return self.posts_post(path, body)
 
         if path.startswith("/api/sheets"):
             return self.sheets_post(path, body)
@@ -887,6 +899,48 @@ class Handler(BaseHTTPRequestHandler):
         with open(path, "rb") as fh:
             data = fh.read()
         self._send(200, data, ctype)
+
+    def post_media(self, pid: str, fname: str) -> None:
+        from urllib.parse import unquote
+        if not (self._session_email() or self._query_ok()):
+            return self._json({"ok": False, "error": "sem sessão"}, 401)
+        try:
+            path = posts_mod.media_path(pid, unquote(fname))
+        except ValueError as exc:
+            return self._send(404, str(exc).encode())
+        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        with open(path, "rb") as fh:
+            data = fh.read()
+        self._send(200, data, ctype)
+
+    def posts_post(self, path: str, body: dict) -> None:
+        pid = str(body.get("id") or "")
+        try:
+            if path == "/api/posts/create":
+                post = posts_mod.create(body)
+                return self._json({"ok": True, "post": post, "posts": posts_mod.load_all()})
+            if path == "/api/posts/update":
+                post = posts_mod.update(pid, body)
+                return self._json({"ok": True, "post": post, "posts": posts_mod.load_all()})
+            if path == "/api/posts/media":
+                item = posts_mod.media_save(pid, body.get("filename", ""), body.get("data", ""))
+                return self._json({"ok": True, "media": item, "post": posts_mod.load(pid),
+                                   "posts": posts_mod.load_all()})
+            if path == "/api/posts/media/delete":
+                post = posts_mod.media_delete(pid, body.get("filename", ""))
+                return self._json({"ok": True, "post": post, "posts": posts_mod.load_all()})
+            if path == "/api/posts/publish":
+                post = posts_mod.publish(pid, CFG)
+                log(f"post {pid}: PR {post.get('publish', {}).get('pr', '')}")
+                return self._json({"ok": True, "post": post, "posts": posts_mod.load_all()})
+            if path == "/api/posts/delete":
+                posts_mod.delete(pid)
+                return self._json({"ok": True, "posts": posts_mod.load_all()})
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 502)
+        return self._json({"ok": False, "error": "rota de posts desconhecida"}, 404)
 
     def events_post(self, path: str, body: dict) -> None:
         eid = str(body.get("id") or "")
