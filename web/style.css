@@ -721,3 +721,33 @@ input[type="file"]::file-selector-button:hover {
   .zap-wrap:not(.zap-open) .zap-thread { display: none; }
   .zap-back { display: grid; }
 }
+
+/* ---------- Notion · plano (home) e kanban ---------- */
+.nt { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card-2); color: var(--ink); }
+.nt:hover { border-color: rgba(109, 255, 58, .45); }
+.nt.is-fast { border-color: rgba(109, 255, 58, .55); box-shadow: inset 3px 0 0 var(--neon); }
+.nt-title { flex: 1 1 180px; min-width: 0; }
+.nt-parent { font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--orchid); border: 1px dashed rgba(217, 139, 255, .45);
+  border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.nt-date { font-size: 11px; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.kb-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px; margin-top: 12px; align-items: start; }
+.kb-col { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.kb-head { font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--ink-dim); display: flex; justify-content: space-between; align-items: baseline; }
+.kb-head b { color: var(--pink); font-size: 12px; }
+.kb-card { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px;
+  background: var(--card-2); display: flex; flex-direction: column; gap: 4px; }
+.kb-card.is-hot { border-color: rgba(109, 255, 58, .5); box-shadow: inset 3px 0 0 var(--neon); }
+.kb-name { font-weight: 600; font-size: 13.5px; }
+.kb-range { font-size: 11px; color: var(--neon-dim); font-variant-numeric: tabular-nums; }
+.kb-meta { font-size: 10.5px; color: var(--ink-dim); }
+.kb-kids { display: flex; flex-direction: column; gap: 3px; margin-top: 6px;
+  border-top: 1px dashed var(--line); padding-top: 6px; }
+.kb-kid { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; }
+.kb-kid-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-kid .chip { padding: 0 6px; font-size: 9.5px; }

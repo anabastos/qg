@@ -40,6 +40,7 @@ if HERE not in sys.path:
 
 import auth  # noqa: E402
 import collector  # noqa: E402
+import notion_tasks  # noqa: E402
 import events as events_mod  # noqa: E402
 import posts as posts_mod  # noqa: E402
 import sheets as sheets_mod  # noqa: E402
@@ -327,7 +328,15 @@ class Handler(BaseHTTPRequestHandler):
                 snap["todos"] = collector.build_todos()
             except Exception as exc:  # noqa: BLE001
                 log(f"todo live falhou: {exc}")
+            # o plano do Notion também é lido do snapshot local a cada chamada
+            try:
+                snap["notion"] = notion_tasks.build()
+            except Exception as exc:  # noqa: BLE001
+                log(f"notion live falhou: {exc}")
             return self._json(snap)
+
+        if path == "/api/notion":
+            return self._json(notion_tasks.build())
 
         if path == "/api/session":
             return self._json({"email": email, "auth": auth.status(),

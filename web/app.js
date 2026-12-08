@@ -185,7 +185,7 @@
     }
     const view = {
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
-      tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
+      tarefas: renderTarefas, kanban: renderKanban, transitos: renderTransitos, caixa: renderCaixa,
       eventos: renderEventos, tabs: renderTabs, roteiros: renderWriter,
       midia: renderMidiaKit, soundcloud: renderSoundCloudTab, posts: renderPosts,
       guardaroupa: renderGuardaRoupa, zap: renderZap,
@@ -338,6 +338,9 @@
     }
     mid.appendChild(tcard);
     main.appendChild(mid);
+
+    // linha 2.5: plano do Notion (pai + data + fast)
+    main.appendChild(homeNotionCard());
 
     // linha 3: caixa
     const box = el('div', 'card');
@@ -877,6 +880,102 @@
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
     if (TODO_ADD_OPEN) setTimeout(() => input.focus(), 30);
     return box;
+  }
+
+  // --------------------------------------------------------- Notion · plano
+  const NOTION_BUCKET_CHIP = {
+    hoje: 'neon', 'amanhã': 'cyan', atrasada: 'pink',
+    'esta semana': 'orchid', depois: 'moss', 'sem data': '',
+  };
+
+  function notionRange(t) {
+    const d = (v) => (v ? v.slice(8, 10) + '/' + v.slice(5, 7) : '');
+    if (t.start && t.end && t.start !== t.end) return d(t.start) + '→' + d(t.end);
+    if (t.end) return d(t.end);
+    if (t.start) return 'início ' + d(t.start);
+    return '';
+  }
+
+  function notionTaskRow(t) {
+    const a = document.createElement('a');
+    a.className = 'nt' + (t.fast ? ' is-fast' : '');
+    a.href = t.url || '#';
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.innerHTML = `<span class="nt-title">${esc(t.name)}</span>
+      ${t.parent ? `<span class="nt-parent">${esc(t.parent)}</span>` : '<span class="nt-parent dim">sem pai</span>'}
+      ${t.fast ? '<span class="chip neon nt-fast">⚡ fast</span>' : ''}
+      ${t.bucket && t.bucket !== 'sem data' ? `<span class="chip ${NOTION_BUCKET_CHIP[t.bucket] || ''} nt-bucket">${esc(t.bucket)}</span>` : ''}
+      ${notionRange(t) ? `<span class="nt-date">${esc(notionRange(t))}</span>` : ''}`;
+    return a;
+  }
+
+  function homeNotionCard() {
+    const n = STATE.notion || {};
+    const card = el('div', 'card');
+    card.style.marginTop = '12px';
+    const tasks = (n.tasks || []).slice(0, 8);
+    card.innerHTML = `<div class="row spread wrap"><h2>Plano · Notion</h2>
+      <span class="small dim">${n.synced_at ? 'sync ' + esc(String(n.synced_at).slice(11, 16)) : 'sem sync'}</span></div>`;
+    if (!n.ok || !tasks.length) {
+      card.appendChild(el('div', 'empty', n.error ? 'Notion: ' + n.error : 'Nenhuma tarefa com tarefa pai ainda.'));
+      return card;
+    }
+    const list = el('div', 'list');
+    for (const t of tasks) list.appendChild(notionTaskRow(t));
+    card.appendChild(list);
+    const foot = el('div', 'row spread');
+    foot.style.marginTop = '10px';
+    foot.innerHTML = `<span class="small dim">${n.counts?.total || 0} tarefas · ${n.counts?.today || 0} pra hoje${n.counts?.late ? ` · ${n.counts.late} atrasada(s)` : ''}</span>`;
+    const go = el('button', 'chip', 'kanban →');
+    go.addEventListener('click', () => {
+      const b = document.querySelector('.tab[data-tab="kanban"]');
+      if (b) b.click();
+    });
+    foot.appendChild(go);
+    card.appendChild(foot);
+    return card;
+  }
+
+  function renderKanban(main) {
+    const n = STATE.notion || {};
+    const head = el('div', 'card');
+    head.innerHTML = `<div class="row spread wrap"><h2>Kanban · Notion</h2>
+      <span class="small dim">${n.synced_at ? 'sync ' + esc(String(n.synced_at).slice(0, 16).replace('T', ' ')) : 'sem sync'} · read-only</span></div>
+      <div class="small muted" style="margin-top:6px">pais agrupados por Status; rápido no topo, depois pai em andamento → agendado → resto</div>`;
+    main.appendChild(head);
+    if (!n.ok && !(n.kanban || []).length) {
+      head.appendChild(el('div', 'empty', n.error || 'nada sincronizado ainda'));
+      return;
+    }
+    const board = el('div', 'kb-board');
+    for (const col of (n.kanban || [])) {
+      const c = el('div', 'kb-col');
+      c.innerHTML = `<div class="kb-head">${esc(col.status)} <b>${col.count}</b></div>`;
+      for (const p of col.cards) {
+        const box = el('div', 'kb-card' + (p.status === 'In progress' ? ' is-hot' : ''));
+        const range = [p.start ? String(p.start).slice(0, 10) : '', p.end ? String(p.end).slice(0, 10) : '']
+          .filter(Boolean).join(' → ');
+        box.innerHTML = `<div class="kb-name">${esc(p.name)}</div>
+          ${range ? `<div class="kb-range">${esc(range)}</div>` : ''}
+          <div class="kb-meta">${p.open} aberta(s) · ${p.total} no total</div>`;
+        if ((p.children || []).length) {
+          const kids = el('div', 'kb-kids');
+          for (const t of p.children.slice(0, 4)) {
+            kids.appendChild(el('div', 'kb-kid',
+              `<span class="kb-kid-name">${esc(t.name)}</span>
+               ${t.fast ? '<span class="chip neon">⚡</span>' : ''}
+               ${t.bucket && t.bucket !== 'sem data' ? `<span class="chip ${NOTION_BUCKET_CHIP[t.bucket] || ''}">${esc(t.bucket)}</span>` : ''}`));
+          }
+          if (p.children.length > 4) kids.appendChild(el('div', 'small dim', `+${p.children.length - 4}`));
+          box.appendChild(kids);
+        }
+        c.appendChild(box);
+      }
+      if (!col.cards.length) c.appendChild(el('div', 'empty', '—'));
+      board.appendChild(c);
+    }
+    main.appendChild(board);
   }
 
   function renderTarefas(main) {
