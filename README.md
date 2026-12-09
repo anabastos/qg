@@ -46,16 +46,27 @@ da fase destacadas; e **só os sintomas que você registrou na fase atual**.
 
 ### Tarefas
 A lista lê e grava no **Notion** (página *Kanban life* → database **TO DO**), a mesma
-fonte que o Hermes usa. As seções não existem no Notion: saem do prazo (`Fim`) —
-até hoje = **Hoje**, até domingo = **Semana**, sem data = **Não prioritários**;
-`Bloqueada` marcado = **Blocked**. Marcar aqui salva no NAS
+fonte que o Hermes usa. A grade é agrupada **pela data do `Fim`** (a ordem é data
+crescente, depois nome); `Bloqueada` marcado = **Blocked**. Marcar aqui salva no NAS
 (`/opt/data/tasks/checked/done-<data>.txt` + `completed.jsonl`) e **manda a página pra
 lixeira do Notion** — o board fica só com o que está aberto.
 
-- **+** cria tarefa na data source; escolher Hoje/Semana grava o `Fim` correspondente.
-- **Arrastar** muda a seção = troca o `Fim` (dentro da seção a ordem é por data, depois nome).
+- **Um dia ou um intervalo**: tarefa com `Início` ≠ `Fim` aparece em **todos os dias**
+  do intervalo na grade (barra neon, `▸` no começo, esmaecida no meio, `✓`/detalhes no
+  fim); no mês, chip nas duas pontas e pontinhos no meio. Sem `Início`, a tarefa é de
+  **data única** e vive só no dia do `Fim` (o Notion fica com uma data só).
+- **+** cria tarefa na data source. O dia escolhido vira o `Fim`; marcando
+  **📆 tem data de fim diferente** aparece um segundo campo e a tarefa nasce como
+  intervalo (`Início` → `Fim`). Pedir "esta semana" salva **sem data** (rotina).
+- **Arrastar** troca o `Fim` (soltar num horário grava data + hora).
+- **Faixa "rotina · sem data (pai on going)"**: só tarefa **sem data nenhuma** cujo
+  projeto pai está `On going` — retrato do que não tem dia marcado. `Bloqueada` vai
+  pra faixa **Blocked**.
+- O painel da tarefa alterna entre **data única** (esconde `Início`, grava só `Fim`) e
+  **intervalo (início → fim)**; salvar e marcar feita mostram o estado na hora
+  (`salvando…` / `marcando…`) e a confirmação de "marcar feita" abre **acima** do painel.
 - **🔒 bloquear** pede o motivo, marca `Bloqueada` e grava o motivo no campo `Text`
-  (mostrado como `Tarefa → motivo`); **🔓** desmarca e devolve pra Hoje/Semana.
+  (mostrado como `Tarefa → motivo`); **🔓** desmarca e devolve pra faixa de origem.
 - Sem token (`/opt/data/secrets/notion-token`), a aba cai no `ana-todo.md` antigo, só
   leitura, com um aviso no topo.
 
