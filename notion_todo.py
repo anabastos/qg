@@ -31,7 +31,7 @@ CATEGORIES = ["Reading", "Programming", "Music", "Health", "Arts", "Content Crea
 HOJE, SEMANA, DEPOIS, BLOCKED = SECTIONS
 FAR = "9999-12-31"
 
-_cache: dict = {"at": 0.0, "data": None}
+_cache: dict = {"at": 0.0, "items": None}
 
 
 def _today() -> date:
@@ -91,10 +91,17 @@ def _icon(page: dict) -> str:
 def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict]:
     parents = {p.get("id"): notion_api.prop_name(p) for p in pages}
     parent_icons = {p.get("id"): _icon(p) for p in pages if _icon(p)}
+    # página que tem sub-itens é "tarefa pai": ela vive como projeto/guarda-chuva
+    # na Home (notion_tasks), não na lista da aba Tarefas.
+    kids = {}
+    for page in pages:
+        for pid in notion_api.prop_relation(page, "Parent item"):
+            kids[pid] = kids.get(pid, 0) + 1
     items = []
     for page in pages:
         if notion_api.prop_status(page) == "Done":
             continue
+        pid = page.get("id")
         name = notion_api.prop_name(page) or "(sem nome)"
         blocked = notion_api.prop_check(page, "Bloqueada")
         note = notion_api.prop_text(page) if blocked else ""
@@ -111,6 +118,8 @@ def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict
             "section": section_of(fim, blocked, today),
             "fim": fim,
             "fast": bool(((page.get("properties") or {}).get("Fast") or {}).get("checkbox")),
+            "is_parent": pid in kids,
+            "kids": kids.get(pid, 0),
             "parent": parents.get(parent_ids[0]) if parent_ids else None,
             "parent_id": parent_ids[0] if parent_ids else None,
             "parent_icon": parent_icons.get(parent_ids[0]) if parent_ids else None,
@@ -120,21 +129,33 @@ def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict
     return items
 
 
-def build(force: bool = False) -> dict:
-    """Lista aberta pronta pra UI. Cai no arquivo .md se o token faltar."""
+def _all_items(force: bool = False) -> list[dict]:
+    """Itens abertos de todas as páginas (pais incluídas), com cache curto."""
+    now = time.time()
+    if not force and _cache["items"] is not None and now - _cache["at"] < CACHE_TTL:
+        return _cache["items"]
+    items = _items_from_pages(notion_api.query_all())
+    _cache.update({"at": now, "items": items})
+    return items
+
+
+def build(force: bool = False, keep_parents: bool = False) -> dict:
+    """Lista aberta pronta pra UI. Cai no arquivo .md se o token faltar.
+
+    Por padrão só saem as tarefas **filhas** (e as soltas, que não têm sub-item):
+    as páginas pai (as que têm `Parent item` apontando pra elas) ficam fora, que
+    é o que a Ana pediu — projeto/guarda-chuva aparece só na Home. `keep_parents`
+    existe pro painel de detalhes, que precisa das páginas pai pra escolher o pai.
+    """
     if not notion_api.configured():
         return _fallback("token do Notion não configurado")
 
-    now = time.time()
-    if not force and _cache["data"] and now - _cache["at"] < CACHE_TTL:
-        return _cache["data"]
-
     try:
-        pages = notion_api.query_all()
+        all_items = _all_items(force)
     except Exception as exc:  # noqa: BLE001
         return _fallback(str(exc))
 
-    items = _items_from_pages(pages)
+    items = all_items if keep_parents else [i for i in all_items if not i["is_parent"]]
     data = {
         "ok": True,
         "source": "notion",
@@ -149,8 +170,8 @@ def build(force: bool = False) -> dict:
             "semana": sum(1 for i in items if i["section"] == SEMANA),
             "blocked": sum(1 for i in items if i["section"] == BLOCKED),
         },
+        "parents_hidden": sum(1 for i in all_items if i["is_parent"]),
     }
-    _cache.update({"at": now, "data": data})
     return data
 
 
@@ -165,14 +186,19 @@ def _fallback(reason: str) -> dict:
 
 
 def invalidate() -> None:
-    _cache["data"] = None
+    _cache["items"] = None
     _cache["at"] = 0.0
 
 
 # ------------------------------------------------------------------- escrita
+def _norm(tid: str) -> str:
+    """Id do Notion sem hífen e em minúsculas, pra comparar."""
+    return str(tid or "").replace("-", "").strip().lower()
+
+
 def _page_id(tid: str) -> str:
     """Aceita o id do Notion com ou sem hífens."""
-    raw = str(tid or "").replace("-", "").strip().lower()
+    raw = _norm(tid)
     if len(raw) != 32 or any(c not in "0123456789abcdef" for c in raw):
         raise ValueError("id inválido")
     return raw
@@ -239,12 +265,18 @@ def detail(tid: str) -> dict:
     parent_ids = notion_api.prop_relation(page, "Parent item")
     blocked = notion_api.prop_check(page, "Bloqueada")
 
-    lista = build(force=True)
+    lista = build(force=True, keep_parents=True)
     items = lista.get("items") or []
+    # os ids que vêm do Notion têm hífen e o `pid` aqui não — comparar normalizado,
+    # senão o pai e os sub-itens do painel somem (comparação de id cru falha sempre).
+    me = next((i for i in items if _norm(i["id"]) == pid), None)
+    # pais = páginas sem `Parent item` (inclui as guarda-chuva e as soltas);
+    # a lista da aba Tarefas não as mostra, mas o seletor do painel precisa delas.
     parents = [{"id": i["id"], "name": i["name"]}
-               for i in items if not i.get("parent_id") and i["id"] != pid]
+               for i in items if not i.get("parent_id") and _norm(i["id"]) != pid]
     parents.sort(key=lambda p: p["name"].lower())
-    siblings = [{"id": i["id"], "name": i["name"]} for i in items if i.get("parent_id") == pid]
+    siblings = [{"id": i["id"], "name": i["name"]}
+                for i in items if i.get("parent_id") and _norm(i["parent_id"]) == pid]
 
     return {
         "ok": True,
@@ -257,13 +289,13 @@ def detail(tid: str) -> dict:
             "fim": notion_api.prop_date(page, "Fim"),
             "category": [c for c in cats if c],
             "parent_id": parent_ids[0] if parent_ids else None,
-            "parent_name": next((i["parent"] for i in items if i["id"] == pid), None),
-            "parent_icon": next((i.get("parent_icon") for i in items if i["id"] == pid), None),
+            "parent_name": (me or {}).get("parent"),
+            "parent_icon": (me or {}).get("parent_icon"),
             "fast": notion_api.prop_check(page, "Fast"),
             "blocked": blocked,
             "note": notion_api.prop_text(page),
             "url": page.get("url"),
-            "section": next((i["section"] for i in items if i["id"] == pid), None),
+            "section": (me or {}).get("section"),
         },
         "children": siblings,
         "options": {"statuses": STATUSES, "categories": CATEGORIES, "parents": parents},
