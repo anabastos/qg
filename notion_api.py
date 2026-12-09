@@ -165,6 +165,12 @@ def prop_relation(page: dict, name: str) -> list[str]:
     return []
 
 
+def prop_multi(page: dict, name: str) -> list[str]:
+    """Nomes de um `multi_select` (vazio quando a propriedade não existe)."""
+    value = (page.get("properties") or {}).get(name) or {}
+    return [c.get("name") for c in (value.get("multi_select") or []) if c.get("name")]
+
+
 # ------------------------------------------------------------------ escrita
 def create_task(name: str, fim: str | None = None, inicio: str | None = None,
                 parent_id: str | None = None, category: list[str] | None = None,

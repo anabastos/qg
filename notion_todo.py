@@ -157,6 +157,7 @@ def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict
             "fim_date": fim_day.isoformat() if fim_day else None,
             "hm": hm,
             "inicio": notion_api.prop_date(page, "Início"),
+            "category": notion_api.prop_multi(page, "Category"),
             "icon": _icon(page),
             "fast": bool(((page.get("properties") or {}).get("Fast") or {}).get("checkbox")),
             "is_parent": pid in kids,

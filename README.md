@@ -51,6 +51,11 @@ crescente, depois nome); `Bloqueada` marcado = **Blocked**. Marcar aqui salva no
 (`/opt/data/tasks/checked/done-<data>.txt` + `completed.jsonl`) e **manda a página pra
 lixeira do Notion** — o board fica só com o que está aberto.
 
+- **Cinco visões** no topo (segmented): **dia** (padrão — um dia só, tarefa em card
+  grande com as **tags** do Notion e o **até quando**: `⏳ hoje`, `até 12/12`,
+  `📆 9/12 → 14/12`, `⏰ atrasada · 8/08`, mais o projeto e a hora; as atrasadas abrem
+  num bloco no topo do dia de hoje), **3 dias**, **semana**, **14 dias** e **mês**.
+  `‹ ›` anda de dia (dia/3 dias) ou de semana/quinzena/mês; `hoje` volta pro zero.
 - **Um dia ou um intervalo**: tarefa com `Início` ≠ `Fim` aparece em **todos os dias**
   do intervalo na grade (barra neon, `▸` no começo, esmaecida no meio, `✓`/detalhes no
   fim); no mês, chip nas duas pontas e pontinhos no meio. Sem `Início`, a tarefa é de
@@ -70,7 +75,9 @@ lixeira do Notion** — o board fica só com o que está aberto.
 - Sem token (`/opt/data/secrets/notion-token`), a aba cai no `ana-todo.md` antigo, só
   leitura, com um aviso no topo.
 
-![Aba Tarefas](docs/screenshots/tarefas.webp)
+![Aba Tarefas — visão de 1 dia](docs/screenshots/tarefas.webp)
+
+![Aba Tarefas — visão de 3 dias](docs/screenshots/tarefas-3dias.webp)
 
 ### Trânsitos — o céu agora, planeta por planeta
 Cada planeta tem um desenho próprio (com anel, faixas e manchas), a posição de
@@ -431,7 +438,8 @@ e os dados/segredos devem ser mantidos no volume persistente.
   camada do ciclo em cada dia (menstruação prevista, janela fértil, ovulação, TPM).
 - **Ciclo** — dia, fase, anel do ciclo, previsões, histórico, padrões de sintoma
   e a leitura completa (mesmo texto do relatório diário).
-- **Tarefas** — lista do Notion (TO DO / Kanban life) com marcar/adicionar/mover/bloquear;
+- **Tarefas** — agenda + lista do Notion (TO DO / Kanban life) numa página só, em cinco
+  visões (dia, 3 dias, semana, 14 dias, mês), com arrastar, prazo e tags no card;
   concluir salva no NAS e arquiva a página no Notion.
 - **Trânsitos** — planetas com desenho, significado e leitura do signo atual (mais
   os 12 signos de cada planeta), lua, eclipses, trânsitos do dia e aspectos de fundo.

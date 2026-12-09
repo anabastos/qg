@@ -1318,8 +1318,8 @@
   // "esta semana" = domingo dela; pra "não prioritário" = sem data nenhuma.
   // Os itens da agenda podem ser marcados como `rotina` (recorrente, hábito) ou
   // `tarefa`, e viram tarefa no Notion com um clique (com tarefa pai).
-  const TA = { view: 'semana', off: 0, add: false };
-  const TA_VIEWS = [['hoje', 'hoje'], ['semana', 'semana'], ['14', '14 dias'], ['mes', 'mês']];
+  const TA = { view: 'dia', off: 0, add: false };
+  const TA_VIEWS = [['dia', 'dia'], ['3d', '3 dias'], ['semana', 'semana'], ['14', '14 dias'], ['mes', 'mês']];
   const TG_HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
 
   function taToday() { return (STATE.todos || {}).today || STATE.date || ''; }
@@ -1356,31 +1356,72 @@
 
   function taView() {
     const today = agDay(taToday() || '2000-01-01');
-    if (TA.view === 'hoje') return { kind: 'hoje', dates: [agIsoOf(today)] };
+    // `dia` e `3 dias` andam em dias (não em semanas): é a visão de perto, onde a
+    // tarefa aparece grande com prazo e tags.
+    if (TA.view === 'dia') {
+      const start = agAdd(today, TA.off);
+      return { kind: 'dia', start, today: agIsoOf(today), dates: [agIsoOf(start)] };
+    }
+    if (TA.view === '3d') {
+      const start = agAdd(today, TA.off * 3);
+      return { kind: '3d', start, today: agIsoOf(today), dates: taRange.call({ start }, 3) };
+    }
     if (TA.view === 'semana') {
       const start = agAdd(agMonday(today), TA.off * 7);
-      return { kind: 'semana', start, dates: taRange.call({ start }, 7) };
+      return { kind: 'semana', start, today: agIsoOf(today), dates: taRange.call({ start }, 7) };
     }
     if (TA.view === '14') {
       const start = agAdd(agMonday(today), TA.off * 14);
-      return { kind: '14', start, dates: taRange.call({ start }, 14) };
+      return { kind: '14', start, today: agIsoOf(today), dates: taRange.call({ start }, 14) };
     }
     const m0 = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + TA.off, 1, 12));
     const start = agMonday(m0);
-    return { kind: 'mes', start, month: m0, dates: taRange.call({ start }, 42) };
+    return { kind: 'mes', start, month: m0, today: agIsoOf(today), dates: taRange.call({ start }, 42) };
+  }
+
+  function taDm(iso) { return iso ? Number(iso.slice(8, 10)) + '/' + iso.slice(5, 7) : ''; }
+
+  // "até quando" da tarefa, do jeito que ela lê: prazo, intervalo ou atraso.
+  function taUntil(t) {
+    const today = taToday();
+    const fim = (t.fim_date || '').slice(0, 10);
+    const ini = (t.inicio || '').slice(0, 10);
+    const hora = t.hm ? ' às ' + t.hm : '';
+    if (ini && fim && ini !== fim) return '📆 ' + taDm(ini) + ' → ' + taDm(fim) + hora;
+    if (!fim) return ini ? 'desde ' + taDm(ini) : '';
+    if (fim === today) return '⏳ hoje' + hora;
+    if (fim < today) return '⏰ atrasada · ' + taDm(fim) + hora;
+    return 'até ' + taDm(fim) + hora;
+  }
+
+  const TA_TAG_TONES = ['neon', 'cyan', 'orchid', 'moss', 'pink'];
+  function taTagTone(tag) {
+    let h = 0;
+    for (const ch of String(tag)) h = (h * 31 + ch.charCodeAt(0)) % 997;
+    return TA_TAG_TONES[h % TA_TAG_TONES.length];
+  }
+
+  // linha de meta do card grande: tags do Notion + até quando + projeto
+  function taMeta(t) {
+    const tags = (t.category || []).map((c) =>
+      `<span class="ta-tag ${taTagTone(c)}">${esc(c)}</span>`).join('');
+    const until = taUntil(t);
+    const parent = t.parent
+      ? `<span class="ta-par">${t.parent_icon ? esc(t.parent_icon) + ' ' : ''}${esc(t.parent)}</span>` : '';
+    return tags + (until ? `<span class="ta-until">${esc(until)}</span>` : '') + parent;
   }
 
   function taRangeLabel(r) {
-    const dm = (iso) => Number(iso.slice(8, 10)) + '/' + iso.slice(5, 7);
-    if (r.kind === 'hoje') {
+    if (r.kind === 'dia') {
       const d = agDay(r.dates[0]);
-      return DOW[d.getUTCDay()] + ' ' + dm(r.dates[0]);
+      const hj = r.dates[0] === (r.today || taToday()) ? ' · hoje' : '';
+      return DOW[d.getUTCDay()] + ' ' + taDm(r.dates[0]) + hj;
     }
     if (r.kind === 'mes') {
       const m = MESES_PT[r.month.getUTCMonth()];
       return m.charAt(0).toUpperCase() + m.slice(1) + ' ' + r.month.getUTCFullYear();
     }
-    return dm(r.dates[0]) + ' – ' + dm(r.dates[r.dates.length - 1]);
+    return taDm(r.dates[0]) + ' – ' + taDm(r.dates[r.dates.length - 1]);
   }
 
   function taHasTask(t) { return !!(taLinks().tasks || {})[String(t.id || '').replace(/-/g, '')]; }
@@ -1389,19 +1430,25 @@
   function taChip(t, opts) {
     const o = opts || {};
     const pos = o.pos || '';
-    const c = el('div', 'ta-chip' + (t.fast ? ' is-fast' : '') + (t.hm ? ' is-timed' : '')
+    const big = !!o.big;
+    const meta = big || !!o.meta;
+    const c = el('div', 'ta-chip' + (big ? ' ta-big' : '') + (meta ? ' has-meta' : '')
+      + (t.fast ? ' is-fast' : '') + (t.hm ? ' is-timed' : '')
       + (t.blocked ? ' is-blocked' : '') + (pos ? ' ta-span ta-span-' + pos : ''));
     c.dataset.id = t.id;
     if (pos) c.dataset.span = pos;
     c.title = t.name + (t.parent ? ' · ' + t.parent : '') + (taHasTask(t) ? ' · 📅 na agenda' : '')
       + (pos === 's' ? ' · começa ' + t.inicio : pos === 'e' ? ' · termina ' + t.fim_date : pos === 'm' ? ' · em andamento desde ' + t.inicio : '');
-    c.innerHTML = (t.parent_icon ? `<span class="ta-cic">${esc(t.parent_icon)}</span>` : '')
+    const body = (t.parent_icon ? `<span class="ta-cic">${esc(t.parent_icon)}</span>` : '')
       + (t.hm ? `<span class="ta-hm">${esc(t.hm)}</span>` : '')
       + (t.fast ? '<span class="ta-bolt">⚡</span>' : '')
       + (taHasTask(t) ? '<span class="ta-cal-ico">📅</span>' : '')
       + (pos === 's' ? '<span class="ta-mark" title="começa aqui">▸</span>' : '')
       + `<span class="ta-txt">${esc(t.name)}</span>`
       + (o.check === false ? '' : '<button class="ta-check" title="marcar feita">✓</button>');
+    c.innerHTML = meta
+      ? `<div class="ta-line">${body}</div><div class="ta-meta">${taMeta(t)}</div>`
+      : body;
     const chk = c.querySelector('.ta-check');
     if (chk) {
       chk.addEventListener('click', async (e) => {
@@ -1530,21 +1577,96 @@
     return c;
   }
 
+  // opções do chip dentro da grade: a visão de 3 dias mostra prazo e tags no card
+  function taCellOpts(r, extra) {
+    return Object.assign({ check: false, meta: r.kind === '3d' }, extra || {});
+  }
+
+  // visão de 1 dia: card grande, com prazo e tags. É a leitura de perto.
+  function taDayCard(r) {
+    const card = el('div', 'card ta-cal ta-day-card');
+    const day = r.dates[0];
+    const today = taToday();
+    const evs = taAgendaMap()[day] || [];
+    const timed = (list) => list.slice().sort((a, b) =>
+      (a.hm || '99').localeCompare(b.hm || '99'));
+
+    const byDate = {};
+    const spanMap = {};
+    const spanIds = new Set();
+    for (const t of taTasks()) {
+      const anchor = (t.fim_date || t.inicio || '').slice(0, 10);
+      if (t.blocked || !anchor) continue;
+      if (anchor === day) (byDate[day] = byDate[day] || []).push(t);
+    }
+    for (const t of taTasks()) {
+      const ini = (t.inicio || '').slice(0, 10);
+      const fim = (t.fim_date || '').slice(0, 10);
+      if (t.blocked || t.hm || !ini || !fim || ini === fim) continue;
+      const days = taIsoRange(ini, fim);
+      if (days.length < 2 || !days.includes(day)) continue;
+      spanIds.add(t.id);
+      const i = days.indexOf(day);
+      spanMap[day] = spanMap[day] || [];
+      spanMap[day].push({ t, pos: i === 0 ? 's' : (i === days.length - 1 ? 'e' : 'm') });
+    }
+    const tasks = timed((byDate[day] || []).filter((t) => !spanIds.has(t.id)));
+    const spans = spanMap[day] || [];
+    // atrasadas só aparecem no dia de hoje: é o que ela precisa ver de manhã
+    const late = day === today
+      ? timed(taTasks().filter((t) => !t.blocked && !spanIds.has(t.id)
+        && (t.fim_date || '') && t.fim_date.slice(0, 10) < day && !(byDate[day] || []).includes(t)))
+      : [];
+
+    const wrap = el('div', 'ta-day');
+    const head = (label, n) => el('div', 'sec-head',
+      esc(label) + `<span class="sec-count">${n}</span>`);
+
+    if (late.length) {
+      wrap.appendChild(head('atrasadas', late.length));
+      const l = el('div', 'ta-day-list is-late');
+      late.forEach((t) => l.appendChild(taChip(t, { big: true })));
+      wrap.appendChild(l);
+    }
+
+    wrap.appendChild(head('tarefas do dia', tasks.length + spans.length));
+    const list = el('div', 'ta-day-list');
+    list.dataset.drop = day;
+    spans.forEach(({ t, pos }) => list.appendChild(taChip(t, { big: true, pos })));
+    tasks.forEach((t) => list.appendChild(taChip(t, { big: true })));
+    if (!tasks.length && !spans.length) {
+      list.appendChild(el('div', 'small dim', 'nada marcado pra esse dia — arraste uma tarefa pra cá'));
+    }
+    wrap.appendChild(list);
+
+    if (evs.length) {
+      wrap.appendChild(head('agenda do dia', evs.length));
+      const evList = el('div', 'ta-day-ev');
+      evs.forEach((ev) => evList.appendChild(taEvChip(ev)));
+      wrap.appendChild(evList);
+    }
+    card.appendChild(wrap);
+    return card;
+  }
+
   function taGridCard(r) {
+    if (r.kind === 'dia') return taDayCard(r);
     const card = el('div', 'card ta-cal');
     const byDate = {};
     const spanMap = {};
     const spanIds = new Set();
     for (const t of taTasks()) {
       // âncora do dia: Fim, senão Início (tarefa de data única pode ter só um dos dois)
-      const anchor = t.fim_date || t.inicio;
+      const anchor = (t.fim_date || t.inicio || '').slice(0, 10);
       if (t.blocked || !anchor) continue;
       (byDate[anchor] = byDate[anchor] || []).push(t);
     }
     // tarefa com Início ≠ Fim ocupa o intervalo inteiro, não só o dia do Fim
     for (const t of taTasks()) {
-      if (t.blocked || t.hm || !t.inicio || !t.fim_date || t.inicio === t.fim_date) continue;
-      const days = taIsoRange(t.inicio, t.fim_date);
+      const ini = (t.inicio || '').slice(0, 10);
+      const fim = (t.fim_date || '').slice(0, 10);
+      if (t.blocked || t.hm || !ini || !fim || ini === fim) continue;
+      const days = taIsoRange(ini, fim);
       if (days.length < 2) continue;
       spanIds.add(t.id);
       days.forEach((iso, i) => {
@@ -1601,16 +1723,17 @@
     for (const iso of r.dates) {
       const d = agDay(iso);
       const h = taDropCell('tg-hcell', iso, iso === today ? 'today' : '');
-      h.innerHTML = `<b>${esc(DOW[d.getUTCDay()])}</b> <span>${Number(iso.slice(8, 10))}</span>`;
+      const dm = r.kind === '3d' ? ' ' + taDm(iso) : ' ' + Number(iso.slice(8, 10));
+      h.innerHTML = `<b>${esc(DOW[d.getUTCDay()])}</b><span>${dm}</span>`;
       grid.appendChild(h);
     }
     grid.appendChild(el('div', 'tg-hour', 's/ hora'));
     for (const iso of r.dates) {
       const free = taDropCell('tg-free', iso);
       for (const { t, pos } of (spanMap[iso] || [])) {
-        free.appendChild(taChip(t, { pos, check: false }));
+        free.appendChild(taChip(t, taCellOpts(r, { pos })));
       }
-      for (const t of (byDate[iso] || []).filter((t) => !t.hm)) free.appendChild(taChip(t, { check: false }));
+      for (const t of (byDate[iso] || []).filter((t) => !t.hm)) free.appendChild(taChip(t, taCellOpts(r)));
       for (const ev of (evs[iso] || []).filter((e) => e.all_day)) free.appendChild(taEvChip(ev));
       grid.appendChild(free);
     }
@@ -1620,7 +1743,7 @@
         for (const iso of r.dates) {
           const slot = taDropCell('tg-slot', `${iso}T${String(hh).padStart(2, '0')}:00`);
           for (const t of (byDate[iso] || []).filter((t) => t.hm && Number(t.hm.slice(0, 2)) === hh)) {
-            slot.appendChild(taChip(t, { check: false }));
+            slot.appendChild(taChip(t, taCellOpts(r)));
           }
           for (const ev of (evs[iso] || []).filter((e) => !e.all_day && Number((e.hm || '00:00').slice(0, 2)) === hh)) {
             slot.appendChild(taEvChip(ev));
@@ -1632,7 +1755,7 @@
       grid.appendChild(el('div', 'tg-hour', 'com hora'));
       for (const iso of r.dates) {
         const cell = taDropCell('tg-free', iso);
-        for (const t of (byDate[iso] || []).filter((t) => t.hm)) cell.appendChild(taChip(t, { check: false }));
+        for (const t of (byDate[iso] || []).filter((t) => t.hm)) cell.appendChild(taChip(t, taCellOpts(r)));
         for (const ev of (evs[iso] || []).filter((e) => !e.all_day)) cell.appendChild(taEvChip(ev));
         grid.appendChild(cell);
       }
@@ -1889,20 +2012,16 @@
     bar.appendChild(seg);
 
     const nav = el('div', 'ag-nav');
-    if (TA.view !== 'hoje') {
-      const prev = el('button', 'btn-sm', '‹');
-      prev.addEventListener('click', () => { TA.off -= 1; render(); });
-      const next = el('button', 'btn-sm', '›');
-      next.addEventListener('click', () => { TA.off += 1; render(); });
-      nav.appendChild(prev);
-      nav.appendChild(el('span', 'ag-label', esc(taRangeLabel(r))));
-      nav.appendChild(next);
-      const hj = el('button', 'btn-sm', 'hoje');
-      hj.addEventListener('click', () => { TA.off = 0; render(); });
-      nav.appendChild(hj);
-    } else {
-      nav.appendChild(el('span', 'ag-label', esc(taRangeLabel(r))));
-    }
+    const prev = el('button', 'btn-sm', '‹');
+    prev.addEventListener('click', () => { TA.off -= 1; render(); });
+    const next = el('button', 'btn-sm', '›');
+    next.addEventListener('click', () => { TA.off += 1; render(); });
+    nav.appendChild(prev);
+    nav.appendChild(el('span', 'ag-label', esc(taRangeLabel(r))));
+    nav.appendChild(next);
+    const hj = el('button', 'btn-sm', 'hoje');
+    hj.addEventListener('click', () => { TA.off = 0; render(); });
+    nav.appendChild(hj);
     bar.appendChild(nav);
 
     const plus = el('button', 'ta-plus', '+');
