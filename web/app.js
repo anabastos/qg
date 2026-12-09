@@ -1570,7 +1570,11 @@
         : p.status === 'Scheduled' ? 'cyan'
           : p.status === 'On going' ? 'moss' : '';
       const c = el('button', 'chip parent-chip ' + tone);
-      const span = (p.inicio ? dm(p.inicio) : 's/ início') + ' → ' + (p.fim ? dm(p.fim) : 's/ fim');
+      let span;
+      if (p.inicio && p.fim) span = dm(p.inicio) + ' → ' + dm(p.fim);
+      else if (p.fim) span = 'até ' + dm(p.fim);
+      else if (p.inicio) span = 'desde ' + dm(p.inicio);
+      else span = 'sem prazo';
       c.innerHTML = `${p.icon ? esc(p.icon) + ' ' : ''}<b>${esc(p.name)}</b>`
         + `<span class="dim tiny"> · ${esc(span)} · ${here.length} nesta visão / ${total}</span>`;
       c.title = `${p.name} · ${p.status || ''}`;
