@@ -688,12 +688,14 @@ class Handler(BaseHTTPRequestHandler):
         if len(text) > 200:
             return self._json({"ok": False, "error": "texto longo demais"}, 400)
         hm = str(body.get("hm") or "").strip()[:5]
+        inicio = str(body.get("inicio") or "").strip()[:10]
         fast = bool(body.get("fast"))
         agenda = bool(body.get("agenda"))
         log(f"todo: + {text[:40]!r} em {section or '(sem secao)'}"
             + (f" {hm}" if hm else "") + (" [fast]" if fast else "")
-            + (" [agenda]" if agenda else ""))
-        return self._todo_response(notion_todo.add, text, section, hm, fast, agenda)
+            + (" [agenda]" if agenda else "")
+            + (f" [inicio {inicio}]" if inicio else ""))
+        return self._todo_response(notion_todo.add, text, section, hm, fast, agenda, inicio)
 
     def agenda_kind(self, body: dict) -> None:
         """Marca um evento da agenda como `rotina` ou `tarefa` (vale pra série toda)."""

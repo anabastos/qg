@@ -860,6 +860,10 @@
     const cats = (opts.categories || []).slice();
     for (const c of (task.category || [])) if (!cats.includes(c)) cats.push(c);
     const chosenCats = new Set(task.category || []);
+    // data única (só Fim) x intervalo (Início → Fim)
+    const iniIso = (task.inicio || '').slice(0, 10);
+    const fimIso = (task.fim_date || task.fim || '').slice(0, 10);
+    const multi = !!(iniIso && fimIso && iniIso !== fimIso);
 
     card.innerHTML = `
       <div class="td-head">
@@ -867,11 +871,16 @@
         <button class="td-x" title="fechar">×</button>
       </div>
       <div class="td-sec small dim">${esc(task.section || '')}${task.parent_name ? ' · ' + esc(task.parent_name) : ''}</div>
+      <div class="td-span-toggle">
+        <label class="td-check" title="desmarcado = um só dia (só Fim no Notion); marcado = Início → Fim">
+          <input type="checkbox" class="td-multi"${multi ? ' checked' : ''}> intervalo (início → fim)
+        </label>
+      </div>
       <div class="td-grid">
         <label>Status<select class="td-status"></select></label>
         <label>Pai<select class="td-parent"></select></label>
-        <label>Início<input type="date" class="td-inicio" value="${esc((task.inicio || '').slice(0, 10))}"></label>
-        <label>Fim<input type="date" class="td-fim" value="${esc((task.fim_date || task.fim || '').slice(0, 10))}"></label>
+        <label class="td-lbl-inicio">Início<input type="date" class="td-inicio" value="${esc((task.inicio || '').slice(0, 10))}"></label>
+        <label class="td-lbl-fim">Fim<input type="date" class="td-fim" value="${esc((task.fim_date || task.fim || '').slice(0, 10))}"></label>
         <label>Hora<input type="time" class="td-hm" value="${esc(task.hm || '')}"></label>
       </div>
       <div class="td-agenda-row">
@@ -940,10 +949,25 @@
 
     card.querySelector('.td-x').addEventListener('click', closeTodoDetail);
     card.querySelector('.td-cancel').addEventListener('click', closeTodoDetail);
+
+    const multiEl = card.querySelector('.td-multi');
+    const applyMulti = () => {
+      const on = multiEl.checked;
+      card.classList.toggle('td-single', !on);
+      const lab = card.querySelector('.td-lbl-fim');
+      if (lab && lab.firstChild && lab.firstChild.nodeType === 3) lab.firstChild.textContent = on ? 'Fim' : 'Data';
+      if (on) {
+        const i = card.querySelector('.td-inicio');
+        const f = card.querySelector('.td-fim');
+        if (i && !i.value && f && f.value) i.value = f.value;
+      }
+    };
+    multiEl.addEventListener('change', applyMulti);
+    applyMulti();
     card.querySelector('.td-done').addEventListener('click', async (e) => {
       const ok = await askConfirm('marcar como feita?', task.name, 'marcar feita');
       if (!ok) return;
-      await saveTodoDetail(task.id, { status: 'Done' }, e.target);
+      await saveTodoDetail(task.id, { status: 'Done' }, e.target, 'marcando…');
     });
 
     const agBtn = card.querySelector('.td-agenda');
@@ -976,39 +1000,61 @@
     }
 
     card.querySelector('.td-save').addEventListener('click', async (e) => {
+      const spanOn = multiEl.checked;
+      const fimV = (card.querySelector('.td-fim').value || '').trim() || null;
+      const iniV = (card.querySelector('.td-inicio').value || '').trim() || null;
+      if (!fimV && !spanOn) { toast('escolhe a data', 'pink'); return; }
       const fields = {
         name: card.querySelector('.td-name').value.trim(),
         status: statusSel.value,
         parent_id: parentSel.value || null,
-        inicio: card.querySelector('.td-inicio').value || null,
-        fim: card.querySelector('.td-fim').value || null,
+        // data única: grava só o Fim e limpa o Início (o Notion fica com uma data só)
+        inicio: spanOn ? (iniV || fimV) : null,
+        fim: fimV || iniV || null,
         hm: (card.querySelector('.td-hm').value || '').trim(),
         category: [...chosenCats],
         fast: card.querySelector('.td-fast').checked,
         blocked: card.querySelector('.td-blocked').checked,
         note: card.querySelector('.td-text').value.trim(),
       };
-      await saveTodoDetail(task.id, fields, e.target);
+      await saveTodoDetail(task.id, fields, e.target, 'salvando…');
     });
   }
 
-  async function saveTodoDetail(id, fields, btn) {
-    if (btn) btn.disabled = true;
+  async function saveTodoDetail(id, fields, btn, busyLabel) {
+    const card = document.querySelector('.td-overlay .td-card');
+    const label = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = busyLabel || 'salvando…'; }
+    if (card) card.classList.add('td-busy');
+    // sem teto de tempo a request do Notion pode pendurar e o painel fica "morto"
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 25000) : null;
     try {
       const res = await fetch(API + '/todo/update', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, fields }),
+        signal: ctrl ? ctrl.signal : undefined,
       });
       const data = await res.json();
       if (data.ok) {
         STATE.todos = data.todos;
         closeTodoDetail();
+        toast('salvo ✓');
         render();
         return;
       }
-      alert(data.error || 'não deu');
-    } catch (err) { alert('falha de rede'); }
-    if (btn) btn.disabled = false;
+      throw new Error(data.error || 'não deu');
+    } catch (err) {
+      const msg = (err && err.name === 'AbortError')
+        ? 'o Notion demorou demais — tente de novo'
+        : ((err && err.message && err.message !== 'Failed to fetch') ? err.message : 'falha de rede');
+      toast(msg, 'pink');
+      alert(msg);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (card) card.classList.remove('td-busy');
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
   }
 
   // --------------------------------------------- Tarefas: arrastar e adicionar
@@ -1292,6 +1338,22 @@
     return out;
   }
 
+  // dias entre início e fim (inclusive), na ordem; tolera início depois do fim
+  function taIsoRange(a, b) {
+    if (!a || !b) return [];
+    const lo = a <= b ? a : b;
+    const hi = a <= b ? b : a;
+    const out = [];
+    let d = agDay(lo);
+    for (let i = 0; i < 400; i++) {
+      const iso = agIsoOf(d);
+      if (iso > hi) break;
+      out.push(iso);
+      d = agAdd(d, 1);
+    }
+    return out;
+  }
+
   function taView() {
     const today = agDay(taToday() || '2000-01-01');
     if (TA.view === 'hoje') return { kind: 'hoje', dates: [agIsoOf(today)] };
@@ -1326,14 +1388,18 @@
   // ---------------------------------------------------------------- chips
   function taChip(t, opts) {
     const o = opts || {};
+    const pos = o.pos || '';
     const c = el('div', 'ta-chip' + (t.fast ? ' is-fast' : '') + (t.hm ? ' is-timed' : '')
-      + (t.blocked ? ' is-blocked' : ''));
+      + (t.blocked ? ' is-blocked' : '') + (pos ? ' ta-span ta-span-' + pos : ''));
     c.dataset.id = t.id;
-    c.title = t.name + (t.parent ? ' · ' + t.parent : '') + (taHasTask(t) ? ' · 📅 na agenda' : '');
+    if (pos) c.dataset.span = pos;
+    c.title = t.name + (t.parent ? ' · ' + t.parent : '') + (taHasTask(t) ? ' · 📅 na agenda' : '')
+      + (pos === 's' ? ' · começa ' + t.inicio : pos === 'e' ? ' · termina ' + t.fim_date : pos === 'm' ? ' · em andamento desde ' + t.inicio : '');
     c.innerHTML = (t.parent_icon ? `<span class="ta-cic">${esc(t.parent_icon)}</span>` : '')
       + (t.hm ? `<span class="ta-hm">${esc(t.hm)}</span>` : '')
       + (t.fast ? '<span class="ta-bolt">⚡</span>' : '')
       + (taHasTask(t) ? '<span class="ta-cal-ico">📅</span>' : '')
+      + (pos === 's' ? '<span class="ta-mark" title="começa aqui">▸</span>' : '')
       + `<span class="ta-txt">${esc(t.name)}</span>`
       + (o.check === false ? '' : '<button class="ta-check" title="marcar feita">✓</button>');
     const chk = c.querySelector('.ta-check');
@@ -1467,9 +1533,28 @@
   function taGridCard(r) {
     const card = el('div', 'card ta-cal');
     const byDate = {};
+    const spanMap = {};
+    const spanIds = new Set();
     for (const t of taTasks()) {
-      if (t.blocked || !t.fim_date) continue;
-      (byDate[t.fim_date] = byDate[t.fim_date] || []).push(t);
+      // âncora do dia: Fim, senão Início (tarefa de data única pode ter só um dos dois)
+      const anchor = t.fim_date || t.inicio;
+      if (t.blocked || !anchor) continue;
+      (byDate[anchor] = byDate[anchor] || []).push(t);
+    }
+    // tarefa com Início ≠ Fim ocupa o intervalo inteiro, não só o dia do Fim
+    for (const t of taTasks()) {
+      if (t.blocked || t.hm || !t.inicio || !t.fim_date || t.inicio === t.fim_date) continue;
+      const days = taIsoRange(t.inicio, t.fim_date);
+      if (days.length < 2) continue;
+      spanIds.add(t.id);
+      days.forEach((iso, i) => {
+        const pos = i === 0 ? 's' : (i === days.length - 1 ? 'e' : 'm');
+        (spanMap[iso] = spanMap[iso] || []).push({ t, pos });
+      });
+    }
+    for (const iso of Object.keys(byDate)) {
+      const keep = byDate[iso].filter((t) => !spanIds.has(t.id));
+      if (keep.length) byDate[iso] = keep; else delete byDate[iso];
     }
     const evs = taAgendaMap();
     const today = taToday();
@@ -1487,10 +1572,21 @@
         const list = el('div', 'tg-mchips');
         const tasks = (byDate[iso] || []).slice().sort((a, b) => (a.hm || '99').localeCompare(b.hm || '99'));
         const chips = [];
-        for (const t of tasks) chips.push(taChip(t, { check: false }));
-        for (const ev of (evs[iso] || [])) chips.push(taEvChip(ev));
-        chips.slice(0, 3).forEach((c) => list.appendChild(c));
+        // no mês o intervalo vira chip no começo e no fim + pontinhos no meio
+        const dots = [];
+        for (const { t, pos } of (spanMap[iso] || [])) {
+          if (pos === 'm') dots.push(t); else chips.push({ n: taChip(t, { check: false, pos }) });
+        }
+        for (const t of tasks) chips.push({ n: taChip(t, { check: false }) });
+        for (const ev of (evs[iso] || [])) chips.push({ n: taEvChip(ev) });
+        chips.slice(0, 3).forEach((c) => list.appendChild(c.n));
         if (chips.length > 3) list.appendChild(el('div', 'tg-more', '+' + (chips.length - 3)));
+        if (dots.length) {
+          const row = el('div', 'tg-span-dots');
+          row.title = dots.map((t) => t.name).join(' · ');
+          dots.slice(0, 4).forEach(() => row.appendChild(el('span', 'tg-span-dot', '')));
+          list.appendChild(row);
+        }
         cell.appendChild(list);
         grid.appendChild(cell);
       }
@@ -1511,6 +1607,9 @@
     grid.appendChild(el('div', 'tg-hour', 's/ hora'));
     for (const iso of r.dates) {
       const free = taDropCell('tg-free', iso);
+      for (const { t, pos } of (spanMap[iso] || [])) {
+        free.appendChild(taChip(t, { pos, check: false }));
+      }
       for (const t of (byDate[iso] || []).filter((t) => !t.hm)) free.appendChild(taChip(t, { check: false }));
       for (const ev of (evs[iso] || []).filter((e) => e.all_day)) free.appendChild(taEvChip(ev));
       grid.appendChild(free);
@@ -1614,15 +1713,21 @@
           <button class="chip" data-p="sem-data">não prioritário</button>
         </div>
         <input type="date" class="ta-date" value="${today}">
+        <label class="chip check" title="tarefa de data única: só esse dia, sem Início no Notion">
+          <input type="checkbox" class="ta-multi"> 📆 tem data de fim diferente
+        </label>
+        <input type="date" class="ta-date2" hidden>
         <input type="time" class="ta-hm">
         <label class="chip check"><input type="checkbox" class="ta-fast"> ⚡ fast</label>
         <label class="chip check"><input type="checkbox" class="ta-agenda"> 📅 agenda</label>
         <button class="ta-ok">adicionar</button>
       </div>
-      <div class="small dim ta-add-hint">⚡ fast = prioridade do dia · 📅 agenda = cria o evento (só com hora)</div>`;
+      <div class="small dim ta-add-hint">um dia = data única (só Fim no Notion) · 📆 marca dois dias e a tarefa ocupa o intervalo · ⚡ fast = prioridade do dia · 📅 agenda = cria o evento (só com hora)</div>`;
     const input = box.querySelector('.ta-input');
     const ok = box.querySelector('.ta-ok');
     const dateEl = box.querySelector('.ta-date');
+    const date2El = box.querySelector('.ta-date2');
+    const multiEl = box.querySelector('.ta-multi');
     const hmEl = box.querySelector('.ta-hm');
     const fastEl = box.querySelector('.ta-fast');
     const agendaEl = box.querySelector('.ta-agenda');
@@ -1632,6 +1737,12 @@
       chips.forEach((c) => c.classList.toggle('neon', c.dataset.p === v));
       if (/^\d{4}-/.test(v)) dateEl.value = v;
     };
+    const syncMulti = () => {
+      const on = multiEl.checked;
+      date2El.hidden = !on;
+      if (on && !date2El.value && dateEl.value) date2El.value = dateEl.value;
+    };
+    multiEl.addEventListener('change', syncMulti);
     chips.forEach((c) => c.addEventListener('click', () => setPick(c.dataset.p)));
     dateEl.addEventListener('change', () => {
       if (dateEl.value) setPick(dateEl.value);
@@ -1639,13 +1750,20 @@
     const submit = async () => {
       const text = input.value.trim();
       if (!text || ok.disabled) return;
+      let section = pick;
+      let inicio = '';
+      if (multiEl.checked) {
+        const ini = /^\d{4}-/.test(pick) ? pick : (dateEl.value || today);
+        let end = date2El.value || '';
+        if (!end) { alert('escolhe a data de fim (ou desmarca "tem data de fim diferente")'); return; }
+        if (end < ini) { const tmp = ini; inicio = end; section = tmp; } else { inicio = ini; section = end; }
+      }
       ok.disabled = true;
-      const section = /^\d{4}-/.test(pick) ? pick : pick;
       const hm = (hmEl.value || '').trim();
       try {
         const res = await fetch(API + '/todo/add', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, section, hm, fast: fastEl.checked, agenda: agendaEl.checked && !!hm }),
+          body: JSON.stringify({ text, section, inicio, hm, fast: fastEl.checked, agenda: agendaEl.checked && !!hm }),
         });
         const data = await res.json();
         if (data.ok) {
@@ -1659,6 +1777,9 @@
           hmEl.value = '';
           agendaEl.checked = false;
           fastEl.checked = false;
+          multiEl.checked = false;
+          date2El.hidden = true;
+          date2El.value = '';
           STATE.todos = data.todos;
           render();
           return;
@@ -1808,14 +1929,17 @@
       + 'clique num item da agenda pra marcar 🔁 rotina / ✓ tarefa ou criar tarefa no Notion'));
 
     const week = items.filter((t) => t.section === 'semana');
-    const none = items.filter((t) => t.section === 'sem-data');
+    const anchorOf = (t) => t.fim_date || t.inicio || '';
+    const none = items.filter((t) => t.section === 'sem-data' && !anchorOf(t));
     const blocked = items.filter((t) => t.section === 'Blocked');
-    const other = items.filter((t) => t.fim_date && !inRange.has(t.fim_date)
-      && t.section !== 'semana' && !t.blocked);
-    main.appendChild(taLane('semana', 'esta semana (sem dia)', week));
+    const other = items.filter((t) => {
+      const a = anchorOf(t);
+      return a && !inRange.has(a) && t.section !== 'semana' && !t.blocked;
+    });
+    main.appendChild(taLane('semana', 'rotina · sem data (pai on going)', week));
     main.appendChild(taLane('sem-data', 'não prioritário (sem data)', none));
     if (other.length) {
-      other.sort((a, b) => (a.fim_date || '').localeCompare(b.fim_date || ''));
+      other.sort((a, b) => anchorOf(a).localeCompare(anchorOf(b)));
       main.appendChild(taLane('', 'outras datas (fora desta visão)', other));
     }
     if (blocked.length) main.appendChild(taLane('Blocked', '🚫 blocked', blocked));

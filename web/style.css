@@ -752,9 +752,10 @@ input[type="file"]::file-selector-button:hover {
 .kb-kid-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-kid .chip { padding: 0 6px; font-size: 9.5px; }
 
-/* confirmação + aviso */
+/* confirmação + aviso — sempre acima de qualquer overlay (o painel de detalhes
+   da tarefa é z-index 70; com 50 a confirmação abria atrás e parecia que não abria) */
 .modal-back { position: fixed; inset: 0; background: rgba(4, 6, 8, .62); display: grid;
-  place-items: center; opacity: 0; transition: opacity .16s; z-index: 50; padding: 20px; }
+  place-items: center; opacity: 0; transition: opacity .16s; z-index: 90; padding: 20px; }
 .modal-back.on { opacity: 1; }
 .modal { background: var(--card); border: 1px solid var(--line); border-radius: 14px;
   padding: 16px 18px; max-width: 380px; width: 100%; box-shadow: 0 18px 50px rgba(0, 0, 0, .55);
@@ -766,7 +767,7 @@ input[type="file"]::file-selector-button:hover {
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 12px);
   background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 8px 14px;
   font-size: 12.5px; color: var(--ink); opacity: 0; transition: opacity .2s, transform .2s;
-  z-index: 60; max-width: min(92vw, 520px); }
+  z-index: 95; max-width: min(92vw, 520px); }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 .toast.pink { border-color: rgba(255, 61, 139, .5); color: var(--pink); }
 .nt-done { flex: 0 0 auto; background: transparent; border: 1px solid var(--line);
@@ -792,6 +793,8 @@ input[type="file"]::file-selector-button:hover {
   line-height: 1; cursor: pointer; padding: 0 4px; }
 .td-x:hover { color: var(--ink); }
 .td-sec { margin: 6px 0 2px; }
+.td-span-toggle { margin: 8px 0 2px; }
+.td-card.td-single .td-lbl-inicio { display: none; }
 .td-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 .td-grid label, .td-note { display: flex; flex-direction: column; gap: 5px;
   font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-dim); }
@@ -815,6 +818,9 @@ input[type="file"]::file-selector-button:hover {
 .td-actions button:hover { color: var(--ink); border-color: #3a434f; }
 .td-actions button.neon { background: var(--neon); border-color: var(--neon); color: #0c0e11; font-weight: 600; }
 .td-actions .td-done { color: var(--neon); border-color: rgba(109, 255, 58, .4); }
+.td-card.td-busy { opacity: .82; }
+.td-card.td-busy .td-actions button { pointer-events: none; }
+.td-actions button:disabled { opacity: .6; cursor: progress; }
 .td-link { color: var(--ink-dim); text-decoration: none; }
 .td-link:hover { color: var(--neon); }
 @media (max-width: 520px) {
@@ -839,10 +845,11 @@ input[type="file"]::file-selector-button:hover {
 .ta-counts { margin-left: auto; }
 .ta-add { margin-bottom: 10px; }
 .ta-add .ta-row { align-items: center; }
-.ta-add .ta-date, .ta-add .ta-hm {
+.ta-add .ta-date, .ta-add .ta-date2, .ta-add .ta-hm {
   background: var(--card-2); color: var(--ink); border: 1px solid var(--line);
-  border-radius: 10px; padding: 6px 8px; font-size: 12.5px;
+  border-radius: 10px; padding: 6px 8px; font-size: 12.5px; color-scheme: dark;
 }
+.ta-add .ta-date2 { border-color: var(--neon); }
 .ta-add-hint { margin-top: 6px; }
 .chip.check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .chip.check input { accent-color: var(--neon); }
@@ -893,6 +900,14 @@ input[type="file"]::file-selector-button:hover {
 .ta-chip.is-timed { border-left: 3px solid var(--cyan); }
 .ta-chip.is-blocked { border-left: 3px solid var(--pink); }
 .ta-chip.dragging { opacity: .55; }
+/* tarefa com Início ≠ Fim: chip em cada dia do intervalo */
+.ta-chip.ta-span { border-left: 3px solid var(--neon); padding-left: 5px; }
+.ta-chip.ta-span-m { opacity: .62; }
+.ta-chip .ta-mark { font-size: 8.5px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--neon); opacity: .9; flex: none; }
+.ta-chip .ta-mark.end { color: var(--orchid); }
+.tg-span-dots { display: flex; gap: 2px; align-items: center; margin-top: 2px; }
+.tg-span-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--neon); opacity: .5; }
 .ta-chip .ta-hm { font-size: 10.5px; color: var(--cyan); font-variant-numeric: tabular-nums; }
 .ta-chip .ta-bolt, .ta-chip .ta-cal-ico { font-size: 10px; }
 .ta-chip .ta-check {

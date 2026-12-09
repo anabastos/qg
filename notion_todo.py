@@ -90,16 +90,20 @@ def fim_value(day: date | None, hm: str = "") -> str | None:
     return day.isoformat()
 
 
-def section_of(fim: str | None, blocked: bool, today: date | None = None) -> str:
-    """Chave da seção: data do `Fim`, `semana` (domingo sem hora), `sem-data` ou `Blocked`."""
+def section_of(fim: str | None, blocked: bool, today: date | None = None,
+               parent_status: str | None = None) -> str:
+    """Chave da seção: data do `Fim`, ou uma das faixas.
+
+    `semana` é **só** tarefa sem data nenhuma cujo projeto pai está `On going` (rotina
+    sem dia marcado) — nunca uma tarefa com data que calhou de cair no domingo: ela
+    ficava na faixa "esta semana (sem dia)" e sumia do calendário (reclamação dela).
+    """
     if blocked:
         return BLOCKED
     today = today or _today()
     day, hm = when_parts(fim)
     if day is None:
-        return NO_DATE
-    if day == _sunday(today) and not hm:
-        return WEEK_ONLY
+        return WEEK_ONLY if str(parent_status or "") == "On going" else NO_DATE
     return day.isoformat()
 
 
@@ -120,6 +124,7 @@ def _icon(page: dict) -> str:
 def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict]:
     parents = {p.get("id"): notion_api.prop_name(p) for p in pages}
     parent_icons = {p.get("id"): _icon(p) for p in pages if _icon(p)}
+    parent_status = {p.get("id"): notion_api.prop_status(p) for p in pages}
     # página que tem sub-itens é "tarefa pai": ela vive como projeto/guarda-chuva
     # na Home (notion_tasks), não na lista da aba Tarefas.
     kids = {}
@@ -146,7 +151,8 @@ def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict
             "done": False,
             "blocked": blocked,
             "status": notion_api.prop_status(page),
-            "section": section_of(fim, blocked, today),
+            "section": section_of(fim, blocked, today,
+                                  parent_status.get(parent_ids[0]) if parent_ids else None),
             "fim": fim,
             "fim_date": fim_day.isoformat() if fim_day else None,
             "hm": hm,
@@ -156,6 +162,7 @@ def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict
             "is_parent": pid in kids,
             "kids": kids.get(pid, 0),
             "parent": parents.get(parent_ids[0]) if parent_ids else None,
+            "parent_status": parent_status.get(parent_ids[0]) if parent_ids else None,
             "parent_id": parent_ids[0] if parent_ids else None,
             "parent_icon": parent_icons.get(parent_ids[0]) if parent_ids else None,
             "url": page.get("url"),
@@ -179,7 +186,7 @@ def _section_label(key: str, today: date) -> str:
     if key == BLOCKED:
         return "Blocked"
     if key == WEEK_ONLY:
-        return f"esta semana (sem dia) · até dom {_sunday(today):%d/%m}"
+        return "rotina · sem data (projeto on going)"
     if key == NO_DATE:
         return "sem data (não prioritário)"
     day = _day(key)
@@ -322,13 +329,27 @@ def fim_from_section(section: str, hm: str = "") -> str | None:
 
 
 def add(text: str, section: str = "", hm: str = "", fast: bool = False,
-        agenda: bool = False) -> dict:
-    """Cria a tarefa no Notion. `section` aceita data, `semana`, `sem-data` ou data+hora."""
+        agenda: bool = False, inicio: str = "") -> dict:
+    """Cria a tarefa no Notion.
+
+    `section` é o **Fim** (data, `semana`, `sem-data` ou data+hora). `inicio`, quando
+    vem, marca que a tarefa é um intervalo (`Início` → `Fim`); sem ele a tarefa fica
+    com uma data só, como ela pediu.
+    """
     name = re.sub(r"\s+", " ", str(text or "")).strip()
     if not name:
         raise ValueError("tarefa sem nome")
-    fim = fim_from_section(section, hm)
-    page = notion_api.create_task(name, fim=fim, fast=bool(fast))
+    # `semana` = sem data fixa (não cai no domingo): fica na faixa de rotina
+    fim = None if section == WEEK_ONLY else fim_from_section(section, hm)
+    ini = str(inicio or "").strip()[:10] or None
+    if ini:
+        try:
+            date.fromisoformat(ini)
+        except ValueError as exc:
+            raise ValueError(f"data de início inválida: {ini}") from exc
+        if fim and ini > fim[:10]:
+            ini, fim = fim[:10], ini
+    page = notion_api.create_task(name, fim=fim, inicio=ini, fast=bool(fast))
     invalidate()
     out = build(force=True)
     out["created"] = {"id": page.get("id"), "name": name, "fim": fim}
@@ -372,7 +393,8 @@ def move(tid: str, section: str) -> dict:
         notion_api.set_blocked(pid, True)
         notion_api.set_text(pid, "sem motivo ainda")
     else:
-        fim = fim_from_section(section)
+        # `semana` = rotina sem data fixa: largar ali tira a data (não joga no domingo)
+        fim = None if section == WEEK_ONLY else fim_from_section(section)
         notion_api.set_blocked(pid, False)
         notion_api.set_text(pid, "")
         notion_api.set_fim(pid, fim)
