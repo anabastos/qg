@@ -48,6 +48,7 @@ import posts as posts_mod  # noqa: E402
 import sheets as sheets_mod  # noqa: E402
 import writer as writer_mod  # noqa: E402
 import mediakit as mk_mod  # noqa: E402
+import calendar_bridge  # noqa: E402
 import whering as wh_mod  # noqa: E402
 import zap as zap_mod  # noqa: E402
 import soundcloud as soundcloud_mod  # noqa: E402
@@ -335,6 +336,11 @@ class Handler(BaseHTTPRequestHandler):
                 snap["notion"] = notion_tasks.build()
             except Exception as exc:  # noqa: BLE001
                 log(f"notion live falhou: {exc}")
+            # ponte tarefa ↔ agenda (quem está na agenda, quem já virou tarefa)
+            try:
+                snap["links"] = calendar_bridge.links()
+            except Exception as exc:  # noqa: BLE001
+                log(f"links live falhou: {exc}")
             return self._json(snap)
 
         if path == "/api/notion":
@@ -550,6 +556,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/todo/unblock":
             return self.todo_unblock(body)
 
+        if path == "/api/todo/agenda":
+            return self.todo_agenda(body)
+
+        if path == "/api/todo/agenda/remove":
+            return self.todo_agenda_remove(body)
+
+        if path == "/api/agenda/task":
+            return self.agenda_task(body)
+
+        if path == "/api/agenda/kind":
+            return self.agenda_kind(body)
+
         if path.startswith("/api/events"):
             return self.events_post(path, body)
 
@@ -648,7 +666,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": str(exc)}, getattr(exc, "status", 502))
         except RuntimeError as exc:
             return self._json({"ok": False, "error": str(exc)}, 502)
-        return self._json({"ok": True, "todos": todos})
+        out = {"ok": True, "todos": todos}
+        if isinstance(todos, dict):        # extras do add (evento criado na agenda)
+            for key in ("created", "agenda"):
+                if key in todos:
+                    out[key] = todos[key]
+        return self._json(out)
 
     def todo_toggle(self, body: dict) -> None:
         tid = str(body.get("id") or "")
@@ -664,8 +687,63 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": "texto vazio"}, 400)
         if len(text) > 200:
             return self._json({"ok": False, "error": "texto longo demais"}, 400)
-        log(f"todo: + {text[:40]!r} em {section or '(sem secao)'}")
-        return self._todo_response(notion_todo.add, text, section)
+        hm = str(body.get("hm") or "").strip()[:5]
+        fast = bool(body.get("fast"))
+        agenda = bool(body.get("agenda"))
+        log(f"todo: + {text[:40]!r} em {section or '(sem secao)'}"
+            + (f" {hm}" if hm else "") + (" [fast]" if fast else "")
+            + (" [agenda]" if agenda else ""))
+        return self._todo_response(notion_todo.add, text, section, hm, fast, agenda)
+
+    def agenda_kind(self, body: dict) -> None:
+        """Marca um evento da agenda como `rotina` ou `tarefa` (vale pra série toda)."""
+        event = body.get("event") or {}
+        if not isinstance(event, dict):
+            return self._json({"ok": False, "error": "evento inválido"}, 400)
+        try:
+            res = calendar_bridge.set_kind(event, str(body.get("kind") or "").strip())
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        log(f"agenda: {str(event.get('title'))[:30]!r} → {res.get('kind')}")
+        return self._json({"ok": True, "kind": res.get("kind")})
+
+    def todo_agenda(self, body: dict) -> None:
+        """Leva a tarefa pro Google Calendar (precisa de data no `Fim`)."""
+        tid = str(body.get("id") or "").strip()
+        try:
+            res = calendar_bridge.push_from_id(tid)
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 502)
+        log(f"todo: {tid[:8]} → agenda ({res.get('event_id', '')[:12]})")
+        return self._json({"ok": True, "agenda": res, "todos": notion_todo.build(force=True)})
+
+    def todo_agenda_remove(self, body: dict) -> None:
+        tid = str(body.get("id") or "").strip()
+        try:
+            res = calendar_bridge.drop_task_event(tid)
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 502)
+        log(f"todo: {tid[:8]} saiu da agenda")
+        return self._json({"ok": True, "agenda": res, "todos": notion_todo.build(force=True)})
+
+    def agenda_task(self, body: dict) -> None:
+        """Cria tarefa no Notion a partir de um evento da agenda (1 por série)."""
+        event = body.get("event") or {}
+        if not isinstance(event, dict):
+            return self._json({"ok": False, "error": "evento inválido"}, 400)
+        try:
+            res = calendar_bridge.import_event(event, str(body.get("parent_id") or ""))
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        except notion_api.NotionError as exc:
+            return self._json({"ok": False, "error": str(exc)}, getattr(exc, "status", 502))
+        except RuntimeError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 502)
+        log(f"agenda: evento {str(event.get('id'))[:16]} → tarefa {str(res.get('task_id'))[:8]}")
+        notion_todo.invalidate()
+        return self._json({"ok": True, "result": res, "todos": notion_todo.build(force=True)})
 
     def todo_move(self, body: dict) -> None:
         """Mover de seção = trocar o prazo (`Fim`); dentro da seção a ordem é por data."""

@@ -206,6 +206,8 @@ def calendar_range(token: str, start: datetime, end: datetime, sources=None) -> 
             ed = datetime.fromisoformat(e["dateTime"].replace("Z", "+00:00")).astimezone(BRT)
         loc = (item.get("location") or "").strip()
         out.append({
+            "id": item.get("id") or "",
+            "recurring_id": item.get("recurringEventId") or "",
             "title": item.get("summary") or "(sem título)",
             "start": sd, "end": ed, "all_day": all_day,
             "day": sd.date().isoformat(),
@@ -283,8 +285,29 @@ def build_agenda(sources, cfg: dict, key: str) -> dict:
         if len(routes) >= 4:   # custo da Directions API
             break
 
+    try:                        # quem da agenda já virou tarefa do Notion
+        import calendar_bridge  # noqa: PLC0415
+        imported = calendar_bridge.imported_events()
+        # eventos que o próprio QG criou a partir de uma tarefa não entram na
+        # agenda de novo: a tarefa já aparece como chip (senão vira duplicata)
+        own_events = set(calendar_bridge.links().get("tasks", {}).values())
+    except Exception:  # noqa: BLE001
+        imported = {}
+        own_events = set()
+        calendar_bridge = None
+
     def slim(ev: dict) -> dict:
+        key = str(ev.get("recurring_id") or ev.get("id") or "")
+        kind = "tarefa"
+        if calendar_bridge is not None:
+            try:
+                kind = calendar_bridge.kind_for(ev)
+            except Exception:  # noqa: BLE001
+                kind = "tarefa"
         return {
+            "id": ev.get("id") or "", "recurring_id": ev.get("recurring_id") or "",
+            "task_id": (imported.get(key) or {}).get("task_id"),
+            "kind": kind,
             "title": ev["title"],
             "start": iso(ev["start"]), "end": iso(ev["end"]),
             "hm": "" if ev["all_day"] else f"{ev['start']:%H:%M}",
@@ -294,6 +317,8 @@ def build_agenda(sources, cfg: dict, key: str) -> dict:
             "past": ev["end"] < now_brt(),
             "route": routes.get(id(ev)),
         }
+
+    events = [e for e in events if e.get("id") not in own_events]
 
     days = []
     for i in range(CAL_DAYS):

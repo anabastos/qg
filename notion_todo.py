@@ -29,7 +29,10 @@ CATEGORIES = ["Reading", "Programming", "Music", "Health", "Arts", "Content Crea
               "Dinheiro", "DJ", "Academia", "Empreendedorismo", "Educacao", "Doc/Write",
               "portfolio"]
 HOJE, SEMANA, DEPOIS, BLOCKED = SECTIONS
+WEEK_ONLY = "semana"     # "esta semana (sem dia)" = domingo desta semana, sem hora
+NO_DATE = "sem-data"     # sem data nenhuma
 FAR = "9999-12-31"
+DOW_PT = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
 
 _cache: dict = {"at": 0.0, "items": None}
 
@@ -50,7 +53,7 @@ def _day(value) -> date | None:
 
 
 def fim_for_section(section: str, today: date | None = None) -> str | None:
-    """Data que a seção significa: Hoje = hoje, Semana = domingo, resto = sem data."""
+    """Data que a seção significa (compat com as seções antigas)."""
     today = today or _today()
     if section == HOJE:
         return today.isoformat()
@@ -59,24 +62,50 @@ def fim_for_section(section: str, today: date | None = None) -> str | None:
     return None
 
 
+def _monday(today: date) -> date:
+    return today - timedelta(days=today.weekday())
+
+
+def when_parts(value) -> tuple[date | None, str]:
+    """Separa o `Fim` do Notion em (dia, HH:MM). Meia-noite quer dizer só o dia."""
+    if not value:
+        return None, ""
+    raw = str(value).strip()
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return _day(raw), ""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(BRT)
+    hm = dt.strftime("%H:%M")
+    return dt.date(), ("" if hm == "00:00" else hm)
+
+
+def fim_value(day: date | None, hm: str = "") -> str | None:
+    """Volta pro formato do Notion: `YYYY-MM-DD` ou datetime com fuso de SP."""
+    if day is None:
+        return None
+    if hm:
+        return f"{day.isoformat()}T{hm}:00-03:00"
+    return day.isoformat()
+
+
 def section_of(fim: str | None, blocked: bool, today: date | None = None) -> str:
+    """Chave da seção: data do `Fim`, `semana` (domingo sem hora), `sem-data` ou `Blocked`."""
     if blocked:
         return BLOCKED
     today = today or _today()
-    day = _day(fim)
+    day, hm = when_parts(fim)
     if day is None:
-        return DEPOIS
-    if day <= today:
-        return HOJE
-    if day <= _sunday(today):
-        return SEMANA
-    return DEPOIS
+        return NO_DATE
+    if day == _sunday(today) and not hm:
+        return WEEK_ONLY
+    return day.isoformat()
 
 
 def _sort_key(item: dict) -> tuple:
-    day = _day(item.get("fim"))
     return (0 if item.get("fast") else 1,
-            day.isoformat() if day else FAR,
+            item.get("fim") or FAR,
             item["text"].lower())
 
 
@@ -106,6 +135,7 @@ def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict
         blocked = notion_api.prop_check(page, "Bloqueada")
         note = notion_api.prop_text(page) if blocked else ""
         fim = notion_api.prop_date(page, "Fim")
+        fim_day, hm = when_parts(fim)
         parent_ids = notion_api.prop_relation(page, "Parent item")
         items.append({
             "id": page.get("id"),
@@ -115,8 +145,13 @@ def _items_from_pages(pages: list[dict], today: date | None = None) -> list[dict
             "note": note,
             "done": False,
             "blocked": blocked,
+            "status": notion_api.prop_status(page),
             "section": section_of(fim, blocked, today),
             "fim": fim,
+            "fim_date": fim_day.isoformat() if fim_day else None,
+            "hm": hm,
+            "inicio": notion_api.prop_date(page, "Início"),
+            "icon": _icon(page),
             "fast": bool(((page.get("properties") or {}).get("Fast") or {}).get("checkbox")),
             "is_parent": pid in kids,
             "kids": kids.get(pid, 0),
@@ -139,13 +174,35 @@ def _all_items(force: bool = False) -> list[dict]:
     return items
 
 
+def _section_label(key: str, today: date) -> str:
+    """Rótulo humano da seção (a chave é a data ISO; `semana`/`sem-data`/`Blocked`)."""
+    if key == BLOCKED:
+        return "Blocked"
+    if key == WEEK_ONLY:
+        return f"esta semana (sem dia) · até dom {_sunday(today):%d/%m}"
+    if key == NO_DATE:
+        return "sem data (não prioritário)"
+    day = _day(key)
+    if day is None:
+        return key
+    dow = DOW_PT[day.weekday()]
+    if day < today:
+        return f"atrasada · {dow} {day:%d/%m}"
+    if day == today:
+        return f"hoje · {dow} {day:%d/%m}"
+    if day == today + timedelta(days=1):
+        return f"amanhã · {dow} {day:%d/%m}"
+    return f"{dow} {day:%d/%m}"
+
+
 def build(force: bool = False, keep_parents: bool = False) -> dict:
     """Lista aberta pronta pra UI. Cai no arquivo .md se o token faltar.
 
-    Por padrão só saem as tarefas **filhas** (e as soltas, que não têm sub-item):
-    as páginas pai (as que têm `Parent item` apontando pra elas) ficam fora, que
-    é o que a Ana pediu — projeto/guarda-chuva aparece só na Home. `keep_parents`
-    existe pro painel de detalhes, que precisa das páginas pai pra escolher o pai.
+    A lista é agrupada **por data** (chave = `YYYY-MM-DD`), não mais por
+    Hoje/Semana/Não prioritários. Por padrão só saem as tarefas **filhas** (e as
+    soltas, que não têm sub-item): as páginas pai ficam fora, que é o que a Ana
+    pediu — o guarda-chuva aparece na Home e no rolê de pais ativos da semana.
+    `keep_parents` existe pro painel de detalhes, que precisa escolher o pai.
     """
     if not notion_api.configured():
         return _fallback("token do Notion não configurado")
@@ -155,22 +212,45 @@ def build(force: bool = False, keep_parents: bool = False) -> dict:
     except Exception as exc:  # noqa: BLE001
         return _fallback(str(exc))
 
+    today = _today()
     items = all_items if keep_parents else [i for i in all_items if not i["is_parent"]]
+
+    # ordem: datas crescentes → esta semana (sem dia) → sem data → Blocked
+    dates = sorted({i["section"] for i in items if i["section"] not in (WEEK_ONLY, NO_DATE, BLOCKED)})
+    order = list(dates)
+    for key in (WEEK_ONLY, NO_DATE, BLOCKED):
+        if any(i["section"] == key for i in items):
+            order.append(key)
+
+    # pais ativos: faixa Início→Fim de cada guarda-chuva, pro calendarinho dizer
+    # quais projetos estão rolando em cada dia e até quando.
+    plan_parents = [{
+        "id": i["id"], "name": i["name"], "icon": i.get("icon") or "",
+        "inicio": (i.get("inicio") or "")[:10] or None,
+        "fim": i.get("fim_date"), "kids": i.get("kids", 0), "status": i.get("status"),
+    } for i in all_items if i["is_parent"]]
+
     data = {
         "ok": True,
         "source": "notion",
         "synced_at": datetime.now(BRT).isoformat(timespec="seconds"),
-        "sections": SECTIONS,
+        "today": today.isoformat(),
+        "week_start": _monday(today).isoformat(),
+        "sections": order,
+        "section_labels": {k: _section_label(k, today) for k in order},
         "items": items,
         "open": len(items),
         "done": 0,
         "counts": {
             "total": len(items),
-            "hoje": sum(1 for i in items if i["section"] == HOJE),
-            "semana": sum(1 for i in items if i["section"] == SEMANA),
+            "hoje": sum(1 for i in items if i["fim_date"] == today.isoformat()),
+            "semana": sum(1 for i in items if i["section"] == WEEK_ONLY),
             "blocked": sum(1 for i in items if i["section"] == BLOCKED),
+            "sem_data": sum(1 for i in items if i["section"] == NO_DATE),
+            "com_hora": sum(1 for i in items if i.get("hm")),
         },
         "parents_hidden": sum(1 for i in all_items if i["is_parent"]),
+        "plan_parents": plan_parents,
     }
     return data
 
@@ -204,16 +284,83 @@ def _page_id(tid: str) -> str:
     return raw
 
 
-def add(text: str, section: str = "") -> dict:
-    fim = fim_for_section(section) if section in (HOJE, SEMANA) else None
-    notion_api.create_task(text, fim=fim)
+def _parse_hm(value) -> str:
+    hm = str(value or "").strip()
+    if not hm:
+        return ""
+    try:
+        datetime.strptime(hm, "%H:%M")
+    except ValueError as exc:
+        raise ValueError(f"hora inválida: {hm}") from exc
+    return hm
+
+
+def fim_from_section(section: str, hm: str = "") -> str | None:
+    """Chave da seção (ou `2026-12-10T19:00`) → valor do `Fim` no Notion."""
+    today = _today()
+    s = str(section or "").strip()
+    day = None
+    time_part = ""
+    if s == HOJE:
+        day = today
+    elif s in (SEMANA, WEEK_ONLY):
+        day = _sunday(today)
+    elif s in (NO_DATE, DEPOIS, ""):
+        return None
+    else:
+        try:
+            if "T" in s:
+                day_s, time_part = s.split("T", 1)
+                time_part = time_part[:5]
+                datetime.strptime(time_part, "%H:%M")
+                day = date.fromisoformat(day_s[:10])
+            else:
+                day = date.fromisoformat(s[:10])
+        except ValueError as exc:
+            raise ValueError(f"seção desconhecida: {section}") from exc
+    return fim_value(day, _parse_hm(hm) or time_part)
+
+
+def add(text: str, section: str = "", hm: str = "", fast: bool = False,
+        agenda: bool = False) -> dict:
+    """Cria a tarefa no Notion. `section` aceita data, `semana`, `sem-data` ou data+hora."""
+    name = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not name:
+        raise ValueError("tarefa sem nome")
+    fim = fim_from_section(section, hm)
+    page = notion_api.create_task(name, fim=fim, fast=bool(fast))
     invalidate()
-    return build(force=True)
+    out = build(force=True)
+    out["created"] = {"id": page.get("id"), "name": name, "fim": fim}
+    if agenda and fim:
+        import calendar_bridge  # noqa: PLC0415
+        try:
+            out["agenda"] = calendar_bridge.push_task(page, fim)
+        except Exception as exc:  # noqa: BLE001
+            out["agenda"] = {"ok": False, "error": str(exc)}
+    return out
+
+
+def _agenda_link(pid: str):
+    """Id do evento da agenda ligado a essa tarefa (None se não está na agenda)."""
+    try:
+        import calendar_bridge  # noqa: PLC0415
+
+        return calendar_bridge.task_event(pid)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def done(tid: str) -> dict:
-    """Concluir: NAS + lixeira do Notion."""
-    notion_api.complete_page(_page_id(tid))
+    """Concluir: NAS + lixeira do Notion (e tira o evento da agenda, se houver)."""
+    pid = _page_id(tid)
+    notion_api.complete_page(pid)
+    try:
+        import calendar_bridge  # noqa: PLC0415
+
+        calendar_bridge.drop_task_event(pid)
+    except Exception:  # noqa: BLE001
+        pass
     invalidate()
     return build(force=True)
 
@@ -224,12 +371,11 @@ def move(tid: str, section: str) -> dict:
         # sem motivo ainda; o botão 🔒 troca pelo motivo real
         notion_api.set_blocked(pid, True)
         notion_api.set_text(pid, "sem motivo ainda")
-    elif section in SECTIONS:
+    else:
+        fim = fim_from_section(section)
         notion_api.set_blocked(pid, False)
         notion_api.set_text(pid, "")
-        notion_api.set_fim(pid, fim_for_section(section))
-    else:
-        raise ValueError("seção desconhecida")
+        notion_api.set_fim(pid, fim)
     invalidate()
     return build(force=True)
 
@@ -246,8 +392,8 @@ def unblock(tid: str, section: str = "") -> dict:
     pid = _page_id(tid)
     notion_api.set_blocked(pid, False)
     notion_api.set_text(pid, "")
-    if section in (HOJE, SEMANA):
-        notion_api.set_fim(pid, fim_for_section(section))
+    if section:
+        notion_api.set_fim(pid, fim_from_section(section))
     invalidate()
     return build(force=True)
 
@@ -264,6 +410,7 @@ def detail(tid: str) -> dict:
     cats = [c.get("name") for c in ((props.get("Category") or {}).get("multi_select") or [])]
     parent_ids = notion_api.prop_relation(page, "Parent item")
     blocked = notion_api.prop_check(page, "Bloqueada")
+    fim_day, fim_hm = when_parts(notion_api.prop_date(page, "Fim"))
 
     lista = build(force=True, keep_parents=True)
     items = lista.get("items") or []
@@ -287,6 +434,8 @@ def detail(tid: str) -> dict:
             "status": notion_api.prop_status(page),
             "inicio": notion_api.prop_date(page, "Início"),
             "fim": notion_api.prop_date(page, "Fim"),
+            "fim_date": fim_day.isoformat() if fim_day else None,
+            "hm": fim_hm,
             "category": [c for c in cats if c],
             "parent_id": parent_ids[0] if parent_ids else None,
             "parent_name": (me or {}).get("parent"),
@@ -296,6 +445,7 @@ def detail(tid: str) -> dict:
             "note": notion_api.prop_text(page),
             "url": page.get("url"),
             "section": (me or {}).get("section"),
+            "in_agenda": _agenda_link(pid),
         },
         "children": siblings,
         "options": {"statuses": STATUSES, "categories": CATEGORIES, "parents": parents},
@@ -312,6 +462,12 @@ def update(tid: str, fields: dict) -> dict:
 
     if str(fields.get("status") or "") == "Done":
         notion_api.complete_page(pid)
+        try:
+            import calendar_bridge  # noqa: PLC0415
+
+            calendar_bridge.drop_task_event(pid)
+        except Exception:  # noqa: BLE001
+            pass
         invalidate()
         return {"ok": True, "completed": True, "todos": build(force=True)}
 
@@ -335,6 +491,17 @@ def update(tid: str, fields: dict) -> dict:
                 except ValueError as exc:
                     raise ValueError(f"data inválida em {key}: {value}") from exc
             props[prop] = {"date": {"start": value} if value else None}
+    # hora: só o `Fim` aceita (a tarefa vira compromisso com horário na agenda)
+    if "hm" in fields:
+        hm = _parse_hm(fields.get("hm"))
+        raw_fim = str(fields.get("fim") or "").strip()[:10]
+        if "fim" in fields and not raw_fim:
+            props["Fim"] = {"date": None}          # sem data = sem hora
+        else:
+            day = _day(raw_fim) or when_parts(
+                notion_api.prop_date(notion_api.get_page(pid), "Fim"))[0]
+            if day is not None:
+                props["Fim"] = {"date": {"start": fim_value(day, hm)}}
     if "category" in fields:
         cats = [c for c in (fields.get("category") or []) if c in CATEGORIES]
         props["Category"] = {"multi_select": [{"name": c} for c in cats]}
