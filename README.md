@@ -6,7 +6,7 @@ Quatorze abas num lugar só: o dia (clima, roupa, agenda com hora de sair, ciclo
 trânsitos), tarefas, a caixa (e-mails + WhatsApp) e o **Zap** (as conversas inteiras
 do WhatsApp, para ler) — mais a parte de trabalho:
 **eventos** (agenda + mídia + post no site), a parte de DJ em **três abas** (mídia kit,
-SoundCloud e Posts DJ — o post novo no Feed), **tabs/sheets**, **roteiros** escritos
+como **Música** — SoundCloud, mídia kit, eventos e tabs/sheets), **roteiros** escritos
 por conversa e o **guarda-roupa** (o Whering dela, com apagar/adicionar peça depois do
 login Google).
 
@@ -45,22 +45,19 @@ da fase destacadas; e **só os sintomas que você registrou na fase atual**.
 ![Aba Ciclo](docs/screenshots/ciclo.webp)
 
 ### Tarefas
-O `ana-todo.md` com marcar/desmarcar — o mesmo arquivo que o Hermes usa. Os títulos
-`##` do arquivo viram **seções** na tela (Hoje, Semana, Blocked…); itens sem seção
-caem em "outras". Marcar aqui já tira o item do lembrete do Hermes, que lê o mesmo
-arquivo.
+A lista lê e grava no **Notion** (página *Kanban life* → database **TO DO**), a mesma
+fonte que o Hermes usa. As seções não existem no Notion: saem do prazo (`Fim`) —
+até hoje = **Hoje**, até domingo = **Semana**, sem data = **Não prioritários**;
+`Bloqueada` marcado = **Blocked**. Marcar aqui salva no NAS
+(`/opt/data/tasks/checked/done-<data>.txt` + `completed.jsonl`) e **manda a página pra
+lixeira do Notion** — o board fica só com o que está aberto.
 
-- **+** cria tarefa na seção escolhida (chips Hoje / Semana / Não prioritários / Blocked).
-- **Seção vazia continua na tela**: todo título `##` do arquivo aparece, mesmo sem item,
-  com um alvo tracejado ("arraste uma tarefa pra cá") — assim dá pra arrastar direto pra
-  uma seção nova em vez de adivinhar que ela existe.
-- **Arrastar** a tarefa muda a seção e a ordem: soltar em cima de outra linha insere
-  antes/depois dela, soltar no título da seção joga pro fim. No celular o arrasto
-  começa com long-press (250 ms).
-- **🔒 bloquear** pede o motivo e move pra `Blocked`, escrevendo
-  `Tarefa → motivo` no arquivo (o motivo aparece em rosa embaixo); **🔓** desbloqueia
-  e devolve a tarefa pra primeira seção — arrastar uma tarefa bloqueada de volta
-  também apaga o motivo.
+- **+** cria tarefa na data source; escolher Hoje/Semana grava o `Fim` correspondente.
+- **Arrastar** muda a seção = troca o `Fim` (dentro da seção a ordem é por data, depois nome).
+- **🔒 bloquear** pede o motivo, marca `Bloqueada` e grava o motivo no campo `Text`
+  (mostrado como `Tarefa → motivo`); **🔓** desmarca e devolve pra Hoje/Semana.
+- Sem token (`/opt/data/secrets/notion-token`), a aba cai no `ana-todo.md` antigo, só
+  leitura, com um aviso no topo.
 
 ![Aba Tarefas](docs/screenshots/tarefas.webp)
 
@@ -94,14 +91,20 @@ mídia kit mexe **no que o site exibe**.
 
 ![Aba SoundCloud](docs/screenshots/soundcloud.webp)
 
-### Posts DJ — post novo no Feed
-O caminho curto pra pôr um post na página: título, data, gêneros, local, links
-(Instagram, YouTube, SoundCloud), os chips de conteúdo (flyer, post, vídeo, foto, set
-recording, line-up) e a mídia. Escolher imagem já cria o post e sobe os arquivos; a
-estrela no card escolhe a **capa**. Publicar abre um **PR** em
-`dj/content/eventos.json` — nada vai direto pra `master`.
+### Música — SoundCloud, mídia kit e eventos
+Tudo que é música mora numa aba só. Dentro de **Música**:
 
-![Aba Posts DJ](docs/screenshots/posts.webp)
+- **DJ** (sub-aba) → **SoundCloud** (conta, números e envio de mix), **Mídia kit**
+  (o que o site exibe) e **Eventos** (cadastro do rolê + publicação no
+  `anabastos.me/dj` por PR).
+- **Tabs** — biblioteca de tabs/sheets.
+
+A antiga aba **Posts DJ** saiu: o Eventos já cobre cadastrar e publicar o post no
+Feed, então não fazia sentido manter dois caminhos pro mesmo `eventos.json`.
+Links antigos (`?tab=eventos|midia|soundcloud|tabs`) continuam abrindo a sub-aba
+certa.
+
+![Aba SoundCloud](docs/screenshots/soundcloud.webp)
 
 ### Guarda-roupa — o Whering aqui dentro
 As 165 peças do Whering da Ana (`anapbastos`) com miniatura, busca, filtro por
@@ -147,9 +150,9 @@ com separador de dia, nome de quem falou nos grupos, a formatação do WhatsApp
 
 ### No celular
 
-| Hoje | Mídia kit | Posts DJ | Guarda-roupa | Zap |
+| Hoje | Mídia kit | Eventos | Guarda-roupa | Zap |
 |---|---|---|---|---|
-| <img src="docs/screenshots/hoje-mobile.webp" width="170" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="170" alt="Mídia kit no celular"> | <img src="docs/screenshots/posts-mobile.webp" width="170" alt="Posts DJ no celular"> | <img src="docs/screenshots/guardaroupa-mobile.webp" width="170" alt="Guarda-roupa no celular"> | <img src="docs/screenshots/zap-mobile.webp" width="170" alt="Zap no celular"> |
+| <img src="docs/screenshots/hoje-mobile.webp" width="170" alt="Hoje no celular"> | <img src="docs/screenshots/midia-mobile.webp" width="170" alt="Mídia kit no celular"> | <img src="docs/screenshots/eventos.webp" width="170" alt="Eventos no celular"> | <img src="docs/screenshots/guardaroupa-mobile.webp" width="170" alt="Guarda-roupa no celular"> | <img src="docs/screenshots/zap-mobile.webp" width="170" alt="Zap no celular"> |
 
 ## Como roda
 
@@ -162,7 +165,7 @@ app.portellolabs.co/qg  ──^/qg──▶  127.0.0.1:8792  (server.py, stdlib 
                                         │    agenda       Google Calendar REST
                                         │    ciclo        /opt/data/health/scripts/cycle.py
                                         │    astro/lua    /opt/data/health/scripts/astro.py
-                                        │    todo         /opt/data/tasks/ana-todo.md
+                                        │    todo         Notion TO DO (Kanban life)
                                         │    e-mails      himalaya --json (3 contas)
                                         │    whatsapp     /opt/data/whatsapp-inbox/messages.jsonl
                                         ├─ zap.py       → índice incremental do log do WhatsApp
@@ -417,7 +420,8 @@ e os dados/segredos devem ser mantidos no volume persistente.
   camada do ciclo em cada dia (menstruação prevista, janela fértil, ovulação, TPM).
 - **Ciclo** — dia, fase, anel do ciclo, previsões, histórico, padrões de sintoma
   e a leitura completa (mesmo texto do relatório diário).
-- **Tarefas** — o `ana-todo.md` com marcar/desmarcar (mesmo arquivo do Hermes).
+- **Tarefas** — lista do Notion (TO DO / Kanban life) com marcar/adicionar/mover/bloquear;
+  concluir salva no NAS e arquiva a página no Notion.
 - **Trânsitos** — planetas com desenho, significado e leitura do signo atual (mais
   os 12 signos de cada planeta), lua, eclipses, trânsitos do dia e aspectos de fundo.
 - **Eventos** — cadastro de rolê (título, data, hora, duração, local), mídia no
@@ -428,7 +432,9 @@ e os dados/segredos devem ser mantidos no volume persistente.
   publicar/tirar sem apagar. Também importa fotos do Google Drive.
 - **SoundCloud** — conta conectada, contadores do perfil e das faixas, e envio de mix
   sem base64 (stream até 4 GB).
-- **Posts DJ** — post novo no Feed de `anabastos.me/dj`: campos do site, mídia no NAS,
+- **Música** — aba nova: sub-abas **DJ** (SoundCloud, mídia kit, eventos) e **Tabs**.
+  A aba **Posts DJ** foi removida (o Eventos publica o post), mas os endpoints
+  `POST /api/posts/*` seguem no servidor:
   capa e publicação por PR (com o mesmo merge de `eventos.json` da aba Eventos).
 - **Tabs** — tabs de violão, sheets de teclado e cifras de ukulele: link ou PDF
   (no NAS), com filtro por tags.
@@ -471,12 +477,12 @@ media/       originais — imagens, vídeos, áudios
 - Token do GitHub: `/opt/data/secrets/github-token` (escopo `repo`), usado pela
   API REST — o container não precisa do `gh` no PATH.
 
-## Posts DJ (aba `posts`)
+## Posts (`posts.py`) — backend do Eventos
 
 `posts.py` · dados em `data/posts/<id>/` (`post.json` + `media/`, `QG_POSTS_DIR` move).
 
-O post é o mesmo registro do evento (`title`, `date`, `site`, `media`, `publish`), de
-propósito: a publicação usa `events.publish_record()` e `events.build_entry()`, então
+Sem aba própria desde que o Eventos absorveu a publicação. O post é o mesmo registro
+do evento (`title`, `date`, `site`, `media`, `publish`), de propósito: a publicação usa `events.publish_record()` e `events.build_entry()`, então
 existe **um** código de PR no app. O que ele não tem é agenda, duração, caderno e
 referências — é só o que o site lê.
 

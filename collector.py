@@ -206,6 +206,8 @@ def calendar_range(token: str, start: datetime, end: datetime, sources=None) -> 
             ed = datetime.fromisoformat(e["dateTime"].replace("Z", "+00:00")).astimezone(BRT)
         loc = (item.get("location") or "").strip()
         out.append({
+            "id": item.get("id") or "",
+            "recurring_id": item.get("recurringEventId") or "",
             "title": item.get("summary") or "(sem título)",
             "start": sd, "end": ed, "all_day": all_day,
             "day": sd.date().isoformat(),
@@ -283,8 +285,29 @@ def build_agenda(sources, cfg: dict, key: str) -> dict:
         if len(routes) >= 4:   # custo da Directions API
             break
 
+    try:                        # quem da agenda já virou tarefa do Notion
+        import calendar_bridge  # noqa: PLC0415
+        imported = calendar_bridge.imported_events()
+        # eventos que o próprio QG criou a partir de uma tarefa não entram na
+        # agenda de novo: a tarefa já aparece como chip (senão vira duplicata)
+        own_events = set(calendar_bridge.links().get("tasks", {}).values())
+    except Exception:  # noqa: BLE001
+        imported = {}
+        own_events = set()
+        calendar_bridge = None
+
     def slim(ev: dict) -> dict:
+        key = str(ev.get("recurring_id") or ev.get("id") or "")
+        kind = "tarefa"
+        if calendar_bridge is not None:
+            try:
+                kind = calendar_bridge.kind_for(ev)
+            except Exception:  # noqa: BLE001
+                kind = "tarefa"
         return {
+            "id": ev.get("id") or "", "recurring_id": ev.get("recurring_id") or "",
+            "task_id": (imported.get(key) or {}).get("task_id"),
+            "kind": kind,
             "title": ev["title"],
             "start": iso(ev["start"]), "end": iso(ev["end"]),
             "hm": "" if ev["all_day"] else f"{ev['start']:%H:%M}",
@@ -294,6 +317,8 @@ def build_agenda(sources, cfg: dict, key: str) -> dict:
             "past": ev["end"] < now_brt(),
             "route": routes.get(id(ev)),
         }
+
+    events = [e for e in events if e.get("id") not in own_events]
 
     days = []
     for i in range(CAL_DAYS):
@@ -553,7 +578,8 @@ def _done_texts() -> set:
     return out
 
 
-def build_todos() -> dict:
+def build_todos_file() -> dict:
+    """Leitor antigo do arquivo .md — só como fallback (o Notion é a fonte)."""
     import hashlib
 
     items = []
@@ -585,6 +611,24 @@ def build_todos() -> dict:
     open_n = sum(1 for i in items if not i["done"])
     return {"ok": True, "items": items, "sections": sections,
             "open": open_n, "done": len(items) - open_n}
+
+
+def build_todos() -> dict:
+    """Tarefas abertas — vêm do Notion (TO DO / Kanban life).
+
+    O `.md` deixou de ser a fonte: serve só de fallback quando o token do Notion
+    falta ou a API falha, pra aba Tarefas nunca ficar vazia por engano.
+    """
+    try:
+        import notion_todo  # noqa: PLC0415
+
+        return notion_todo.build()
+    except Exception as exc:  # noqa: BLE001
+        data = build_todos_file()
+        data = dict(data)
+        data.setdefault("source", "arquivo")
+        data.setdefault("notice", f"Notion indisponível ({exc}); mostrando o .md")
+        return data
 
 
 # ------------------------------------------------------------------- e-mails

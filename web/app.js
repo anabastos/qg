@@ -100,6 +100,8 @@
 
   let STATE = null;
   let TAB = 'hoje';
+  let MUS = 'dj';          // sub-aba dentro de Música: 'dj' | 'tabs'
+  let MUS_DJ = 'soundcloud'; // dentro de DJ: soundcloud | midia | eventos
   let CAIXA_VIEW = 'mail';
   let MAIL_ALL = false;
 
@@ -193,7 +195,16 @@
   async function boot() {
     // aba e resultado do login do Whering vêm na query (?tab=guardaroupa&wh=ok)
     const qs = new URLSearchParams(location.search);
-    const wantTab = qs.get('tab');
+    let wantTab = qs.get('tab');
+    // abas antigas que agora vivem dentro de Música (links velhos continuam valendo)
+    const MOVED = { eventos: ['dj', 'eventos'], midia: ['dj', 'midia'],
+                    soundcloud: ['dj', 'soundcloud'], tabs: ['tabs', null] };
+    if (wantTab && MOVED[wantTab]) {
+      MUS = MOVED[wantTab][0];
+      if (MOVED[wantTab][1]) MUS_DJ = MOVED[wantTab][1];
+      wantTab = 'musica';
+    }
+    if (wantTab === 'posts') wantTab = null;   // aba Posts DJ não existe mais
     if (wantTab) {
       TAB = wantTab;
       document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === wantTab));
@@ -221,14 +232,17 @@
     $('#dateSub').textContent = STATE.date_short + ' · ' + STATE.clock;
     // guard só vale pro refresh automático; clique em aba SEMPRE re-renderiza
     if (!FORCE_RENDER) {
-      if (TAB === 'eventos' && EV.mounted && EV.loaded) return;
-      if (TAB === 'tabs' && SH.mounted && SH.loaded) return;
       if (TAB === 'roteiros' && WR.mounted && WR.loaded) return;
-      if (TAB === 'midia' && MK.mounted && MK.loaded) return;
-      if (TAB === 'soundcloud' && SC.loaded) return;
-      if (TAB === 'posts' && PS.mounted && PS.loaded) return;
       if (TAB === 'guardaroupa' && WH.mounted && WH.loaded) return;
       if (TAB === 'zap' && ZAP.mounted && ZAP.loaded) return;
+      if (TAB === 'musica') {
+        if (MUS === 'tabs' && SH.mounted && SH.loaded) return;
+        if (MUS === 'dj') {
+          if (MUS_DJ === 'eventos' && EV.mounted && EV.loaded) return;
+          if (MUS_DJ === 'midia' && MK.mounted && MK.loaded) return;
+          if (MUS_DJ === 'soundcloud' && SC.loaded) return;
+        }
+      }
     }
     FORCE_RENDER = false;
     const main = $('#main');
@@ -241,11 +255,11 @@
     }
     const view = {
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
-      tarefas: renderTarefas, kanban: renderKanban, transitos: renderTransitos, caixa: renderCaixa,
-      eventos: renderEventos, tabs: renderTabs, roteiros: renderWriter,
-      midia: renderMidiaKit, soundcloud: renderSoundCloudTab, posts: renderPosts,
+      tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
+      roteiros: renderWriter, musica: renderMusica,
       guardaroupa: renderGuardaRoupa, zap: renderZap,
     }[TAB];
+    if (!view) return;
     view(main);
     $('#footer').textContent = 'QG · dados de ' + (STATE.generated_at || '').slice(11, 16) +
       ' · atualiza sozinho a cada 15 min';
@@ -387,7 +401,10 @@
       const l = el('div', 'list');
       for (const t of open) {
         const row = todoRow(t, true);
-        if (t.section) row.appendChild(el('span', 'todo-sec', esc(t.section)));
+        if (t.section) {
+          const lab = ((todo.section_labels || {})[t.section]) || t.section;
+          row.appendChild(el('span', 'todo-sec', esc(lab)));
+        }
         l.appendChild(row);
       }
       tcard.appendChild(l);
@@ -396,7 +413,7 @@
     main.appendChild(mid);
 
     // linha 2.5: plano do Notion (pai + data + fast)
-    main.appendChild(homeNotionCard());
+    main.appendChild(homePlanCard());
 
     // linha 3: caixa
     const box = el('div', 'card');
@@ -732,7 +749,11 @@
     const blocked = !!why;
     const row = el('div', 'todo' + (t.done ? ' done' : '') + (t.pending ? ' pending' : '')
       + (blocked ? ' blocked' : ''));
-    row.innerHTML = `<div class="box">✓</div><div class="txt">${esc(mainTxt)}`
+    // ícone da página pai (DJ Practice 📀, Projetinhos 🚧…) marca de qual projeto é a tarefa
+    const pic = t.parent_icon
+      ? `<span class="ta-pic" title="${esc(t.parent || 'projeto')}">${esc(t.parent_icon)}</span>`
+      : '';
+    row.innerHTML = `<div class="box">✓</div><div class="txt">${pic}${esc(mainTxt)}`
       + (why ? `<div class="why">→ ${esc(why)}</div>` : '') + '</div>';
 
     if (canBlock && !t.done) {
@@ -762,35 +783,278 @@
       row.appendChild(lock);
     }
     if (interactive) {
-      row.addEventListener('click', async () => {
-        if (t.pending) return;
-        if (row.dataset.suppressClick) return;   // acabou de arrastar
-        const markingDone = !t.done;
-        if (markingDone) {
+      // ✓ marca feita; clicar no resto da linha abre os detalhes da tarefa
+      const box = row.querySelector('.box');
+      if (box) {
+        box.title = 'marcar como feita';
+        box.addEventListener('click', async (e) => {
+          e.stopPropagation();
+          if (t.pending || t.done) return;
           const ok = await askConfirm('marcar como feita?', mainTxt, 'marcar feita');
           if (!ok) return;
-        }
-        t.pending = true;
-        row.classList.add('pending');
+          t.pending = true;
+          row.classList.add('pending');
+          try {
+            const res = await fetch(API + '/todo/toggle', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: t.id, done: true }),
+            });
+            const data = await res.json();
+            if (data.ok) {
+              STATE.todos = data.todos;
+              render();
+              return;
+            }
+            alert(data.error || 'não deu');
+          } catch (err) { alert('falha de rede'); }
+          t.pending = false;
+          row.classList.remove('pending');
+        });
+      }
+      row.classList.add('has-detail');
+      row.addEventListener('click', (e) => {
+        if (row.dataset.suppressClick) return;        // acabou de arrastar
+        if (e.target.closest('.ta-lock') || e.target.closest('.box')) return;
+        openTodoDetail(t);
+      });
+    }
+    return row;
+  }
+
+  // ------------------------------------------------ Tarefas: detalhes/edição
+  function closeTodoDetail() {
+    const m = document.querySelector('.td-overlay');
+    if (m) m.remove();
+  }
+
+  async function openTodoDetail(t) {
+    if ((STATE.todos || {}).source === 'arquivo') {
+      alert('Notion sem token: a lista está vindo do .md antigo e os detalhes ainda não abrem.');
+      return;
+    }
+    closeTodoDetail();
+    const overlay = el('div', 'td-overlay');
+    const card = el('div', 'td-card card');
+    card.innerHTML = '<div class="small dim">carregando…</div>';
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeTodoDetail(); });
+    document.body.appendChild(overlay);
+    let data;
+    try {
+      const res = await fetch(API + '/todo/detail?id=' + encodeURIComponent(t.id));
+      data = await res.json();
+    } catch (err) {
+      card.innerHTML = '<div class="empty">falha de rede</div>';
+      return;
+    }
+    if (!data || !data.ok) {
+      card.innerHTML = `<div class="empty">${esc((data && data.error) || 'não deu')}</div>`;
+      return;
+    }
+    renderTodoDetail(card, data);
+  }
+
+  function renderTodoDetail(card, data) {
+    const task = data.task || {};
+    const opts = data.options || {};
+    const cats = (opts.categories || []).slice();
+    for (const c of (task.category || [])) if (!cats.includes(c)) cats.push(c);
+    const chosenCats = new Set(task.category || []);
+    // data única (só Fim) x intervalo (Início → Fim)
+    const iniIso = (task.inicio || '').slice(0, 10);
+    const fimIso = (task.fim_date || task.fim || '').slice(0, 10);
+    const multi = !!(iniIso && fimIso && iniIso !== fimIso);
+
+    card.innerHTML = `
+      <div class="td-head">
+        <input class="td-name" maxlength="200" value="${esc(task.name || '')}">
+        <button class="td-x" title="fechar">×</button>
+      </div>
+      <div class="td-sec small dim">${esc(task.section || '')}${task.parent_name ? ' · ' + esc(task.parent_name) : ''}</div>
+      <div class="td-span-toggle">
+        <label class="td-check" title="desmarcado = um só dia (só Fim no Notion); marcado = Início → Fim">
+          <input type="checkbox" class="td-multi"${multi ? ' checked' : ''}> intervalo (início → fim)
+        </label>
+      </div>
+      <div class="td-grid">
+        <label>Status<select class="td-status"></select></label>
+        <label>Pai<select class="td-parent"></select></label>
+        <label class="td-lbl-inicio">Início<input type="date" class="td-inicio" value="${esc((task.inicio || '').slice(0, 10))}"></label>
+        <label class="td-lbl-fim">Fim<input type="date" class="td-fim" value="${esc((task.fim_date || task.fim || '').slice(0, 10))}"></label>
+        <label>Hora<input type="time" class="td-hm" value="${esc(task.hm || '')}"></label>
+      </div>
+      <div class="td-agenda-row">
+        <button class="btn-sm td-agenda">${task.in_agenda ? '📅 tirar da agenda' : '📅 colocar na agenda'}</button>
+        <span class="small dim">${task.in_agenda ? 'evento criado no Google Calendar' : 'cria o evento com a data e a hora'}</span>
+      </div>
+      <div class="td-flags">
+        <label class="td-check"><input type="checkbox" class="td-fast"${task.fast ? ' checked' : ''}> Fast</label>
+        <label class="td-check"><input type="checkbox" class="td-blocked"${task.blocked ? ' checked' : ''}> Bloqueada</label>
+      </div>
+      <div class="td-cats"></div>
+      <label class="td-note">Nota / motivo do bloqueio
+        <textarea class="td-text" rows="2" maxlength="2000">${esc(task.note || '')}</textarea>
+      </label>
+      <div class="td-extra small dim"></div>
+      <div class="td-actions">
+        <button class="td-done">marcar feita</button>
+        <a class="td-link small" href="${task.url || '#'}" target="_blank" rel="noreferrer">abrir no Notion ↗</a>
+        <span class="grow"></span>
+        <button class="td-cancel">cancelar</button>
+        <button class="td-save neon">salvar</button>
+      </div>`;
+
+    const statusSel = card.querySelector('.td-status');
+    for (const s of (opts.statuses || [])) {
+      const o = el('option', '', esc(s));
+      o.value = s;
+      if (s === task.status) o.selected = true;
+      statusSel.appendChild(o);
+    }
+    const parentSel = card.querySelector('.td-parent');
+    const none = el('option', '', '— nenhum —');
+    none.value = '';
+    parentSel.appendChild(none);
+    for (const p of (opts.parents || [])) {
+      const o = el('option', '', esc(p.name));
+      o.value = p.id;
+      if (p.id === task.parent_id) o.selected = true;
+      parentSel.appendChild(o);
+    }
+    if (task.parent_id && !(opts.parents || []).some((p) => p.id === task.parent_id)) {
+      const o = el('option', '', esc(task.parent_name || '(pai)'));
+      o.value = task.parent_id;
+      o.selected = true;
+      parentSel.appendChild(o);
+    }
+
+    const catWrap = card.querySelector('.td-cats');
+    for (const c of cats) {
+      const b = el('button', 'chip' + (chosenCats.has(c) ? ' neon' : ''), esc(c));
+      b.type = 'button';
+      b.addEventListener('click', () => {
+        if (chosenCats.has(c)) chosenCats.delete(c); else chosenCats.add(c);
+        b.classList.toggle('neon');
+      });
+      catWrap.appendChild(b);
+    }
+
+    const extra = card.querySelector('.td-extra');
+    if (data.children && data.children.length) {
+      extra.textContent = `${data.children.length} subtarefa(s): `
+        + data.children.map((c) => c.name).join(', ');
+    } else if (task.url) {
+      extra.textContent = '';
+    }
+
+    card.querySelector('.td-x').addEventListener('click', closeTodoDetail);
+    card.querySelector('.td-cancel').addEventListener('click', closeTodoDetail);
+
+    const multiEl = card.querySelector('.td-multi');
+    const applyMulti = () => {
+      const on = multiEl.checked;
+      card.classList.toggle('td-single', !on);
+      const lab = card.querySelector('.td-lbl-fim');
+      if (lab && lab.firstChild && lab.firstChild.nodeType === 3) lab.firstChild.textContent = on ? 'Fim' : 'Data';
+      if (on) {
+        const i = card.querySelector('.td-inicio');
+        const f = card.querySelector('.td-fim');
+        if (i && !i.value && f && f.value) i.value = f.value;
+      }
+    };
+    multiEl.addEventListener('change', applyMulti);
+    applyMulti();
+    card.querySelector('.td-done').addEventListener('click', async (e) => {
+      const ok = await askConfirm('marcar como feita?', task.name, 'marcar feita');
+      if (!ok) return;
+      await saveTodoDetail(task.id, { status: 'Done' }, e.target, 'marcando…');
+    });
+
+    const agBtn = card.querySelector('.td-agenda');
+    if (agBtn) {
+      agBtn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        agBtn.disabled = true;
+        const out = !!task.in_agenda;
         try {
-          const res = await fetch(API + '/todo/toggle', {
+          const res = await fetch(API + (out ? '/todo/agenda/remove' : '/todo/agenda'), {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: t.id, done: !t.done }),
+            body: JSON.stringify({ id: task.id }),
           });
           const data = await res.json();
           if (data.ok) {
             STATE.todos = data.todos;
+            const L = STATE.links || (STATE.links = {});
+            L.tasks = L.tasks || {};
+            const key = String(task.id).replace(/-/g, '');
+            if (data.agenda && data.agenda.event_id) L.tasks[key] = data.agenda.event_id;
+            else delete L.tasks[key];
+            closeTodoDetail();
             render();
-            if (markingDone) notionMarkDone({ text: mainTxt });
             return;
           }
           alert(data.error || 'não deu');
-        } catch (e) { alert('falha de rede'); }
-        t.pending = false;
-        row.classList.remove('pending');
+        } catch (err) { alert('falha de rede'); }
+        agBtn.disabled = false;
       });
     }
-    return row;
+
+    card.querySelector('.td-save').addEventListener('click', async (e) => {
+      const spanOn = multiEl.checked;
+      const fimV = (card.querySelector('.td-fim').value || '').trim() || null;
+      const iniV = (card.querySelector('.td-inicio').value || '').trim() || null;
+      if (!fimV && !spanOn) { toast('escolhe a data', 'pink'); return; }
+      const fields = {
+        name: card.querySelector('.td-name').value.trim(),
+        status: statusSel.value,
+        parent_id: parentSel.value || null,
+        // data única: grava só o Fim e limpa o Início (o Notion fica com uma data só)
+        inicio: spanOn ? (iniV || fimV) : null,
+        fim: fimV || iniV || null,
+        hm: (card.querySelector('.td-hm').value || '').trim(),
+        category: [...chosenCats],
+        fast: card.querySelector('.td-fast').checked,
+        blocked: card.querySelector('.td-blocked').checked,
+        note: card.querySelector('.td-text').value.trim(),
+      };
+      await saveTodoDetail(task.id, fields, e.target, 'salvando…');
+    });
+  }
+
+  async function saveTodoDetail(id, fields, btn, busyLabel) {
+    const card = document.querySelector('.td-overlay .td-card');
+    const label = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = busyLabel || 'salvando…'; }
+    if (card) card.classList.add('td-busy');
+    // sem teto de tempo a request do Notion pode pendurar e o painel fica "morto"
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 25000) : null;
+    try {
+      const res = await fetch(API + '/todo/update', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, fields }),
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      const data = await res.json();
+      if (data.ok) {
+        STATE.todos = data.todos;
+        closeTodoDetail();
+        toast('salvo ✓');
+        render();
+        return;
+      }
+      throw new Error(data.error || 'não deu');
+    } catch (err) {
+      const msg = (err && err.name === 'AbortError')
+        ? 'o Notion demorou demais — tente de novo'
+        : ((err && err.message && err.message !== 'Failed to fetch') ? err.message : 'falha de rede');
+      toast(msg, 'pink');
+      alert(msg);
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (card) card.classList.remove('td-busy');
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
   }
 
   // --------------------------------------------- Tarefas: arrastar e adicionar
@@ -995,145 +1259,690 @@
     return a;
   }
 
-  function homeNotionCard() {
+  const PLAN_GROUPS = [
+    ['In progress', 'Prioridades', 'o que está em andamento'],
+    ['Scheduled', 'Next', 'agendado — com a data'],
+    ['On going', 'Rotina', 'rotinas do dia a dia'],
+  ];
+
+  function planRow(c, status) {
+    const a = document.createElement('a');
+    a.className = 'nt';
+    a.href = c.url || '#';
+    a.target = '_blank';
+    a.rel = 'noopener';
+    const icon = c.icon ? `<span class="ta-pic">${esc(c.icon)}</span>` : '';
+    const range = notionRange({ start: c.start, end: c.end });
+    const kids = c.open ? `<span class="nt-parent">${c.open} aberta${c.open > 1 ? 's' : ''}</span>` : '';
+    const today = (STATE.date || '').slice(0, 10);
+    const late = (status === 'Scheduled' && c.end && today && c.end.slice(0, 10) < today)
+      ? ' <span class="chip pink nt-bucket">atrasada</span>' : '';
+    a.innerHTML = `${icon}<span class="nt-title">${esc(c.name)}</span>${kids}`
+      + `${range ? `<span class="nt-date">${esc(range)}</span>` : ''}${late}`;
+    return a;
+  }
+
+  function homePlanCard() {
     const n = STATE.notion || {};
     const card = el('div', 'card');
     card.style.marginTop = '12px';
-    const tasks = (n.tasks || []).slice(0, 8);
-    card.innerHTML = `<div class="row spread wrap"><h2>Plano · Notion</h2>
-      <span class="small dim">${n.synced_at ? 'sync ' + esc(String(n.synced_at).slice(11, 16)) : 'sem sync'}</span></div>`;
-    if (!n.ok || !tasks.length) {
-      card.appendChild(el('div', 'empty', n.error ? 'Notion: ' + n.error : 'Nenhuma tarefa com tarefa pai ainda.'));
+    card.innerHTML = `<div class="row spread wrap"><h2>Prioridades · Next · Rotina</h2>
+      <span class="small dim">${n.synced_at ? 'Notion · sync ' + esc(String(n.synced_at).slice(11, 16)) : 'sem sync'}</span></div>`;
+    if (!n.ok) {
+      card.appendChild(el('div', 'empty', n.error ? 'Notion: ' + n.error : 'sem dados do Notion'));
       return card;
     }
-    const list = el('div', 'list');
-    for (const t of tasks) list.appendChild(notionTaskRow(t));
-    card.appendChild(list);
-    const foot = el('div', 'row spread');
-    foot.style.marginTop = '10px';
-    foot.innerHTML = `<span class="small dim">${n.counts?.total || 0} tarefas · ${n.counts?.today || 0} pra hoje${n.counts?.late ? ` · ${n.counts.late} atrasada(s)` : ''}</span>`;
-    const go = el('button', 'chip', 'kanban →');
-    go.addEventListener('click', () => {
-      const b = document.querySelector('.tab[data-tab="kanban"]');
-      if (b) b.click();
-    });
-    foot.appendChild(go);
-    card.appendChild(foot);
+    const byStatus = {};
+    for (const col of (n.kanban || [])) byStatus[col.status] = col.cards || [];
+    for (const [status, label] of PLAN_GROUPS) {
+      const cards = byStatus[status] || [];
+      const head = el('div', 'sec-head' + (status === 'In progress' ? ' is-prio' : ''),
+        esc(label) + `<span class="sec-count">${cards.length}</span>`);
+      card.appendChild(head);
+      if (!cards.length) {
+        card.appendChild(el('div', 'small dim', '—'));
+        continue;
+      }
+      const list = el('div', 'list');
+      for (const c of cards) list.appendChild(planRow(c, status));
+      card.appendChild(list);
+    }
     return card;
   }
 
-  function renderKanban(main) {
-    const n = STATE.notion || {};
-    const head = el('div', 'card');
-    head.innerHTML = `<div class="row spread wrap"><h2>Kanban · Notion</h2>
-      <span class="small dim">${n.synced_at ? 'sync ' + esc(String(n.synced_at).slice(0, 16).replace('T', ' ')) : 'sem sync'} · read-only</span></div>
-      <div class="small muted" style="margin-top:6px">pais agrupados por Status; rápido no topo, depois pai em andamento → agendado → resto</div>`;
-    main.appendChild(head);
-    if (!n.ok && !(n.kanban || []).length) {
-      head.appendChild(el('div', 'empty', n.error || 'nada sincronizado ainda'));
-      return;
-    }
-    const board = el('div', 'kb-board');
-    for (const col of (n.kanban || [])) {
-      const c = el('div', 'kb-col');
-      c.innerHTML = `<div class="kb-head">${esc(col.status)} <b>${col.count}</b></div>`;
-      for (const p of col.cards) {
-        const box = el('div', 'kb-card' + (p.status === 'In progress' ? ' is-hot' : ''));
-        const range = [p.start ? String(p.start).slice(0, 10) : '', p.end ? String(p.end).slice(0, 10) : '']
-          .filter(Boolean).join(' → ');
-        box.innerHTML = `<div class="kb-name">${esc(p.name)}</div>
-          ${range ? `<div class="kb-range">${esc(range)}</div>` : ''}
-          <div class="kb-meta">${p.open} aberta(s) · ${p.total} no total</div>`;
-        if ((p.children || []).length) {
-          const kids = el('div', 'kb-kids');
-          for (const t of p.children.slice(0, 4)) {
-            kids.appendChild(el('div', 'kb-kid',
-              `<span class="kb-kid-name">${esc(t.name)}</span>
-               ${t.fast ? '<span class="chip neon">⚡</span>' : ''}
-               ${t.bucket && t.bucket !== 'sem data' ? `<span class="chip ${NOTION_BUCKET_CHIP[t.bucket] || ''}">${esc(t.bucket)}</span>` : ''}`));
-          }
-          if (p.children.length > 4) kids.appendChild(el('div', 'small dim', `+${p.children.length - 4}`));
-          box.appendChild(kids);
-        }
-        c.appendChild(box);
-      }
-      if (!col.cards.length) c.appendChild(el('div', 'empty', '—'));
-      board.appendChild(c);
-    }
-    main.appendChild(board);
+
+
+  // ============================================== Tarefas + agenda numa página só
+  // A agenda do Google e TODAS as tarefas do Notion no mesmo desenho. Arrastar uma
+  // tarefa pra um dia = `Fim` com data; pra um horário = `Fim` com hora; pra
+  // "esta semana" = domingo dela; pra "não prioritário" = sem data nenhuma.
+  // Os itens da agenda podem ser marcados como `rotina` (recorrente, hábito) ou
+  // `tarefa`, e viram tarefa no Notion com um clique (com tarefa pai).
+  const TA = { view: 'semana', off: 0, add: false };
+  const TA_VIEWS = [['hoje', 'hoje'], ['semana', 'semana'], ['14', '14 dias'], ['mes', 'mês']];
+  const TG_HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+
+  function taToday() { return (STATE.todos || {}).today || STATE.date || ''; }
+  function taTasks() { return ((STATE.todos || {}).items || []); }
+  function taLinks() { return (STATE.links || {}); }
+
+  function taAgendaMap() {
+    const m = {};
+    for (const d of ((STATE.agenda || {}).days || [])) m[d.date] = d.events || [];
+    return m;
   }
 
+  function taRange(n) {
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(agIsoOf(agAdd(this.start, i)));
+    return out;
+  }
+
+  // dias entre início e fim (inclusive), na ordem; tolera início depois do fim
+  function taIsoRange(a, b) {
+    if (!a || !b) return [];
+    const lo = a <= b ? a : b;
+    const hi = a <= b ? b : a;
+    const out = [];
+    let d = agDay(lo);
+    for (let i = 0; i < 400; i++) {
+      const iso = agIsoOf(d);
+      if (iso > hi) break;
+      out.push(iso);
+      d = agAdd(d, 1);
+    }
+    return out;
+  }
+
+  function taView() {
+    const today = agDay(taToday() || '2000-01-01');
+    if (TA.view === 'hoje') return { kind: 'hoje', dates: [agIsoOf(today)] };
+    if (TA.view === 'semana') {
+      const start = agAdd(agMonday(today), TA.off * 7);
+      return { kind: 'semana', start, dates: taRange.call({ start }, 7) };
+    }
+    if (TA.view === '14') {
+      const start = agAdd(agMonday(today), TA.off * 14);
+      return { kind: '14', start, dates: taRange.call({ start }, 14) };
+    }
+    const m0 = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + TA.off, 1, 12));
+    const start = agMonday(m0);
+    return { kind: 'mes', start, month: m0, dates: taRange.call({ start }, 42) };
+  }
+
+  function taRangeLabel(r) {
+    const dm = (iso) => Number(iso.slice(8, 10)) + '/' + iso.slice(5, 7);
+    if (r.kind === 'hoje') {
+      const d = agDay(r.dates[0]);
+      return DOW[d.getUTCDay()] + ' ' + dm(r.dates[0]);
+    }
+    if (r.kind === 'mes') {
+      const m = MESES_PT[r.month.getUTCMonth()];
+      return m.charAt(0).toUpperCase() + m.slice(1) + ' ' + r.month.getUTCFullYear();
+    }
+    return dm(r.dates[0]) + ' – ' + dm(r.dates[r.dates.length - 1]);
+  }
+
+  function taHasTask(t) { return !!(taLinks().tasks || {})[String(t.id || '').replace(/-/g, '')]; }
+
+  // ---------------------------------------------------------------- chips
+  function taChip(t, opts) {
+    const o = opts || {};
+    const pos = o.pos || '';
+    const c = el('div', 'ta-chip' + (t.fast ? ' is-fast' : '') + (t.hm ? ' is-timed' : '')
+      + (t.blocked ? ' is-blocked' : '') + (pos ? ' ta-span ta-span-' + pos : ''));
+    c.dataset.id = t.id;
+    if (pos) c.dataset.span = pos;
+    c.title = t.name + (t.parent ? ' · ' + t.parent : '') + (taHasTask(t) ? ' · 📅 na agenda' : '')
+      + (pos === 's' ? ' · começa ' + t.inicio : pos === 'e' ? ' · termina ' + t.fim_date : pos === 'm' ? ' · em andamento desde ' + t.inicio : '');
+    c.innerHTML = (t.parent_icon ? `<span class="ta-cic">${esc(t.parent_icon)}</span>` : '')
+      + (t.hm ? `<span class="ta-hm">${esc(t.hm)}</span>` : '')
+      + (t.fast ? '<span class="ta-bolt">⚡</span>' : '')
+      + (taHasTask(t) ? '<span class="ta-cal-ico">📅</span>' : '')
+      + (pos === 's' ? '<span class="ta-mark" title="começa aqui">▸</span>' : '')
+      + `<span class="ta-txt">${esc(t.name)}</span>`
+      + (o.check === false ? '' : '<button class="ta-check" title="marcar feita">✓</button>');
+    const chk = c.querySelector('.ta-check');
+    if (chk) {
+      chk.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (t.pending || t.done) return;
+        const ok = await askConfirm('marcar como feita?', t.name, 'marcar feita');
+        if (!ok) return;
+        chk.disabled = true;
+        t.pending = true;
+        try {
+          const res = await fetch(API + '/todo/toggle', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: t.id, done: true }),
+          });
+          const data = await res.json();
+          if (data.ok) { STATE.todos = data.todos; render(); return; }
+          alert(data.error || 'não deu');
+        } catch (err) { alert('falha de rede'); }
+        t.pending = false;
+        chk.disabled = false;
+      });
+    }
+    c.addEventListener('click', (e) => {
+      if (c.dataset.suppressClick) return;
+      if (e.target.closest('.ta-check')) return;
+      openTodoDetail(t);
+    });
+    taDrag(c, t);
+    return c;
+  }
+
+  function taEvChip(ev) {
+    const kind = ev.kind || (ev.recurring_id ? 'rotina' : 'tarefa');
+    const c = el('div', 'ta-ev is-' + kind + (ev.past ? ' past' : '') + (ev.task_id ? ' has-task' : ''));
+    c.innerHTML = `<span class="ta-hm">${ev.all_day ? 'dia' : esc(ev.hm || '')}</span>`
+      + `<span class="ta-txt">${esc(ev.title)}</span>`
+      + (ev.task_id ? '<span class="ta-bolt">▣</span>' : '');
+    c.title = `${ev.title} · ${kind}${ev.task_id ? ' · já é tarefa' : ''}`;
+    c.addEventListener('click', () => taEventMenu(ev));
+    return c;
+  }
+
+  // ---------------------------------------------------------------- arrastar
+  function taDrag(chip, t) {
+    let st = null, timer = null;
+    const clearOver = () => document.querySelectorAll('.tg-over').forEach((n) => n.classList.remove('tg-over'));
+    const stop = () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    function zoneAt(x, y) {
+      for (const n of document.elementsFromPoint(x, y)) {
+        if (n === chip || !n.dataset) continue;
+        if (n.dataset.drop) return n;
+      }
+      return null;
+    }
+    function onMove(e) {
+      if (!st) return;
+      if (!st.active) {
+        if (Math.hypot(e.clientX - st.x, e.clientY - st.y) < 9) return;
+        if (st.touch) return;               // no toque só arrasta depois do long-press
+        st.active = true;
+        chip.classList.add('dragging');
+        document.body.classList.add('todo-dragging');
+      }
+      if (e.cancelable) e.preventDefault();
+      clearOver();
+      st.zone = zoneAt(e.clientX, e.clientY);
+      if (st.zone) st.zone.classList.add('tg-over');
+    }
+    function onUp() {
+      stop();
+      const cur = st;
+      st = null;
+      clearOver();
+      if (!cur) return;
+      chip.classList.remove('dragging');
+      document.body.classList.remove('todo-dragging');
+      if (!cur.active) return;
+      chip.dataset.suppressClick = '1';
+      setTimeout(() => { delete chip.dataset.suppressClick; }, 400);
+      if (!cur.zone) return;
+      const section = cur.zone.dataset.drop;
+      if (!section || section === t.section) return;
+      taMove(t, section);
+    }
+    chip.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      st = { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch', active: false, zone: null };
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      if (st.touch) {
+        timer = setTimeout(() => {
+          if (st && !st.active) {
+            st.active = true;
+            chip.classList.add('dragging');
+            document.body.classList.add('todo-dragging');
+            if (navigator.vibrate) { try { navigator.vibrate(12); } catch (err) { /* noop */ } }
+          }
+        }, 260);
+      }
+    });
+  }
+
+  async function taMove(t, section) {
+    try {
+      const res = await fetch(API + '/todo/move', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: t.id, section }),
+      });
+      const data = await res.json();
+      if (data.ok) { STATE.todos = data.todos; render(); return; }
+      alert(data.error || 'não deu');
+    } catch (e) { alert('falha de rede'); }
+    render();
+  }
+
+  // ---------------------------------------------------------------- calendário
+  function taDropCell(cls, drop, extra) {
+    const c = el('div', cls + (extra ? ' ' + extra : ''));
+    c.dataset.drop = drop;
+    return c;
+  }
+
+  function taGridCard(r) {
+    const card = el('div', 'card ta-cal');
+    const byDate = {};
+    const spanMap = {};
+    const spanIds = new Set();
+    for (const t of taTasks()) {
+      // âncora do dia: Fim, senão Início (tarefa de data única pode ter só um dos dois)
+      const anchor = t.fim_date || t.inicio;
+      if (t.blocked || !anchor) continue;
+      (byDate[anchor] = byDate[anchor] || []).push(t);
+    }
+    // tarefa com Início ≠ Fim ocupa o intervalo inteiro, não só o dia do Fim
+    for (const t of taTasks()) {
+      if (t.blocked || t.hm || !t.inicio || !t.fim_date || t.inicio === t.fim_date) continue;
+      const days = taIsoRange(t.inicio, t.fim_date);
+      if (days.length < 2) continue;
+      spanIds.add(t.id);
+      days.forEach((iso, i) => {
+        const pos = i === 0 ? 's' : (i === days.length - 1 ? 'e' : 'm');
+        (spanMap[iso] = spanMap[iso] || []).push({ t, pos });
+      });
+    }
+    for (const iso of Object.keys(byDate)) {
+      const keep = byDate[iso].filter((t) => !spanIds.has(t.id));
+      if (keep.length) byDate[iso] = keep; else delete byDate[iso];
+    }
+    const evs = taAgendaMap();
+    const today = taToday();
+
+    if (r.kind === 'mes') {
+      const head = el('div', 'tg-mhead');
+      ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].forEach((d) => head.appendChild(el('div', 'tg-mh', d)));
+      card.appendChild(head);
+      const grid = el('div', 'tg-mgrid');
+      const monthKey = r.month.getUTCFullYear() + '-' + String(r.month.getUTCMonth() + 1).padStart(2, '0');
+      for (const iso of r.dates) {
+        const cell = taDropCell('tg-mcell', iso,
+          (iso === today ? 'today ' : '') + (iso.slice(0, 7) === monthKey ? '' : 'other'));
+        cell.appendChild(el('div', 'tg-mday', String(Number(iso.slice(8, 10)))));
+        const list = el('div', 'tg-mchips');
+        const tasks = (byDate[iso] || []).slice().sort((a, b) => (a.hm || '99').localeCompare(b.hm || '99'));
+        const chips = [];
+        // no mês o intervalo vira chip no começo e no fim + pontinhos no meio
+        const dots = [];
+        for (const { t, pos } of (spanMap[iso] || [])) {
+          if (pos === 'm') dots.push(t); else chips.push({ n: taChip(t, { check: false, pos }) });
+        }
+        for (const t of tasks) chips.push({ n: taChip(t, { check: false }) });
+        for (const ev of (evs[iso] || [])) chips.push({ n: taEvChip(ev) });
+        chips.slice(0, 3).forEach((c) => list.appendChild(c.n));
+        if (chips.length > 3) list.appendChild(el('div', 'tg-more', '+' + (chips.length - 3)));
+        if (dots.length) {
+          const row = el('div', 'tg-span-dots');
+          row.title = dots.map((t) => t.name).join(' · ');
+          dots.slice(0, 4).forEach(() => row.appendChild(el('span', 'tg-span-dot', '')));
+          list.appendChild(row);
+        }
+        cell.appendChild(list);
+        grid.appendChild(cell);
+      }
+      card.appendChild(grid);
+      return card;
+    }
+
+    const withHours = r.kind !== '14';
+    const grid = el('div', 'tg-grid' + (withHours ? '' : ' no-hours'));
+    grid.style.setProperty('--n', String(r.dates.length));
+    grid.appendChild(el('div', 'tg-hour tg-corner', ''));
+    for (const iso of r.dates) {
+      const d = agDay(iso);
+      const h = taDropCell('tg-hcell', iso, iso === today ? 'today' : '');
+      h.innerHTML = `<b>${esc(DOW[d.getUTCDay()])}</b> <span>${Number(iso.slice(8, 10))}</span>`;
+      grid.appendChild(h);
+    }
+    grid.appendChild(el('div', 'tg-hour', 's/ hora'));
+    for (const iso of r.dates) {
+      const free = taDropCell('tg-free', iso);
+      for (const { t, pos } of (spanMap[iso] || [])) {
+        free.appendChild(taChip(t, { pos, check: false }));
+      }
+      for (const t of (byDate[iso] || []).filter((t) => !t.hm)) free.appendChild(taChip(t, { check: false }));
+      for (const ev of (evs[iso] || []).filter((e) => e.all_day)) free.appendChild(taEvChip(ev));
+      grid.appendChild(free);
+    }
+    if (withHours) {
+      for (const hh of TG_HOURS) {
+        grid.appendChild(el('div', 'tg-hour', String(hh).padStart(2, '0') + 'h'));
+        for (const iso of r.dates) {
+          const slot = taDropCell('tg-slot', `${iso}T${String(hh).padStart(2, '0')}:00`);
+          for (const t of (byDate[iso] || []).filter((t) => t.hm && Number(t.hm.slice(0, 2)) === hh)) {
+            slot.appendChild(taChip(t, { check: false }));
+          }
+          for (const ev of (evs[iso] || []).filter((e) => !e.all_day && Number((e.hm || '00:00').slice(0, 2)) === hh)) {
+            slot.appendChild(taEvChip(ev));
+          }
+          grid.appendChild(slot);
+        }
+      }
+    } else {
+      grid.appendChild(el('div', 'tg-hour', 'com hora'));
+      for (const iso of r.dates) {
+        const cell = taDropCell('tg-free', iso);
+        for (const t of (byDate[iso] || []).filter((t) => t.hm)) cell.appendChild(taChip(t, { check: false }));
+        for (const ev of (evs[iso] || []).filter((e) => !e.all_day)) cell.appendChild(taEvChip(ev));
+        grid.appendChild(cell);
+      }
+    }
+    card.appendChild(grid);
+    return card;
+  }
+
+  // ---------------------------------------------------------------- pais em foco
+  function taParentsCard(r) {
+    const todos = STATE.todos || {};
+    const parents = (todos.plan_parents || []).slice();
+    if (!parents.length) return null;
+    const items = todos.items || [];
+    const inRange = new Set(r.dates);
+    const first = r.dates[0];
+    const last = r.dates[r.dates.length - 1];
+    const rows = [];
+    for (const p of parents) {
+      const kids = items.filter((t) => t.parent_id === p.id);
+      const here = kids.filter((t) => t.fim_date && inRange.has(t.fim_date));
+      const spanHit = (p.inicio || p.fim)
+        && (!p.inicio || p.inicio <= last) && (!p.fim || p.fim >= first);
+      if (!here.length && !spanHit) continue;
+      rows.push({ p, here, total: kids.length });
+    }
+    if (!rows.length) return null;
+    const card = el('div', 'card ta-parents');
+    card.innerHTML = `<h2 style="font-size:14px;margin-bottom:8px">foco · tarefas pai (${rows.length})</h2>`;
+    const wrap = el('div', 'row wrap');
+    const dm = (iso) => (iso ? Number(iso.slice(8, 10)) + '/' + iso.slice(5, 7) : '');
+    for (const { p, here, total } of rows) {
+      const tone = p.status === 'In progress' ? 'neon'
+        : p.status === 'Scheduled' ? 'cyan'
+          : p.status === 'On going' ? 'moss' : '';
+      const c = el('button', 'chip parent-chip ' + tone);
+      let span;
+      if (p.inicio && p.fim) span = dm(p.inicio) + ' → ' + dm(p.fim);
+      else if (p.fim) span = 'até ' + dm(p.fim);
+      else if (p.inicio) span = 'desde ' + dm(p.inicio);
+      else span = 'sem prazo';
+      c.innerHTML = `${p.icon ? esc(p.icon) + ' ' : ''}<b>${esc(p.name)}</b>`
+        + `<span class="dim tiny"> · ${esc(span)} · ${here.length} nesta visão / ${total}</span>`;
+      c.title = `${p.name} · ${p.status || ''}`;
+      c.addEventListener('click', () => openTodoDetail({ id: p.id, name: p.name }));
+      wrap.appendChild(c);
+    }
+    card.appendChild(wrap);
+    return card;
+  }
+
+  // ---------------------------------------------------------------- faixas (pistas)
+  function taLane(key, label, list) {
+    const card = el('div', 'card tg-lane-card');
+    card.style.marginTop = '10px';
+    const head = el('div', 'sec-head');
+    head.innerHTML = `${esc(label)} <span class="sec-count">${list.length}</span>`;
+    card.appendChild(head);
+    const lane = el('div', 'tg-lane');
+    if (key) lane.dataset.drop = key;
+    if (!list.length) lane.appendChild(el('div', 'small dim', 'vazia — arraste uma tarefa pra cá'));
+    for (const t of list) lane.appendChild(taChip(t));
+    card.appendChild(lane);
+    return card;
+  }
+
+  // ---------------------------------------------------------------- nova tarefa
+  function taAddBlock() {
+    const today = taToday();
+    let pick = today;
+    const box = el('div', 'todo-add ta-add');
+    box.innerHTML = `<input class="ta-input" maxlength="180" placeholder="nova tarefa…" autocomplete="off">
+      <div class="ta-row wrap">
+        <div class="ta-secs">
+          <button class="chip neon" data-p="${today}">hoje</button>
+          <button class="chip" data-p="${agIsoOf(agAdd(agDay(today), 1))}">amanhã</button>
+          <button class="chip" data-p="semana">esta semana</button>
+          <button class="chip" data-p="sem-data">não prioritário</button>
+        </div>
+        <input type="date" class="ta-date" value="${today}">
+        <label class="chip check" title="tarefa de data única: só esse dia, sem Início no Notion">
+          <input type="checkbox" class="ta-multi"> 📆 tem data de fim diferente
+        </label>
+        <input type="date" class="ta-date2" hidden>
+        <input type="time" class="ta-hm">
+        <label class="chip check"><input type="checkbox" class="ta-fast"> ⚡ fast</label>
+        <label class="chip check"><input type="checkbox" class="ta-agenda"> 📅 agenda</label>
+        <button class="ta-ok">adicionar</button>
+      </div>
+      <div class="small dim ta-add-hint">um dia = data única (só Fim no Notion) · 📆 marca dois dias e a tarefa ocupa o intervalo · ⚡ fast = prioridade do dia · 📅 agenda = cria o evento (só com hora)</div>`;
+    const input = box.querySelector('.ta-input');
+    const ok = box.querySelector('.ta-ok');
+    const dateEl = box.querySelector('.ta-date');
+    const date2El = box.querySelector('.ta-date2');
+    const multiEl = box.querySelector('.ta-multi');
+    const hmEl = box.querySelector('.ta-hm');
+    const fastEl = box.querySelector('.ta-fast');
+    const agendaEl = box.querySelector('.ta-agenda');
+    const chips = [...box.querySelectorAll('.ta-secs .chip')];
+    const setPick = (v) => {
+      pick = v;
+      chips.forEach((c) => c.classList.toggle('neon', c.dataset.p === v));
+      if (/^\d{4}-/.test(v)) dateEl.value = v;
+    };
+    const syncMulti = () => {
+      const on = multiEl.checked;
+      date2El.hidden = !on;
+      if (on && !date2El.value && dateEl.value) date2El.value = dateEl.value;
+    };
+    multiEl.addEventListener('change', syncMulti);
+    chips.forEach((c) => c.addEventListener('click', () => setPick(c.dataset.p)));
+    dateEl.addEventListener('change', () => {
+      if (dateEl.value) setPick(dateEl.value);
+    });
+    const submit = async () => {
+      const text = input.value.trim();
+      if (!text || ok.disabled) return;
+      let section = pick;
+      let inicio = '';
+      if (multiEl.checked) {
+        const ini = /^\d{4}-/.test(pick) ? pick : (dateEl.value || today);
+        let end = date2El.value || '';
+        if (!end) { alert('escolhe a data de fim (ou desmarca "tem data de fim diferente")'); return; }
+        if (end < ini) { const tmp = ini; inicio = end; section = tmp; } else { inicio = ini; section = end; }
+      }
+      ok.disabled = true;
+      const hm = (hmEl.value || '').trim();
+      try {
+        const res = await fetch(API + '/todo/add', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, section, inicio, hm, fast: fastEl.checked, agenda: agendaEl.checked && !!hm }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (data.agenda && data.agenda.ok === false) alert('tarefa criada, mas a agenda falhou: ' + data.agenda.error);
+          if (data.agenda && data.agenda.ok && data.created && data.agenda.event_id) {
+            const L = STATE.links || (STATE.links = {});
+            L.tasks = L.tasks || {};
+            L.tasks[String(data.created.id).replace(/-/g, '')] = data.agenda.event_id;
+          }
+          input.value = '';
+          hmEl.value = '';
+          agendaEl.checked = false;
+          fastEl.checked = false;
+          multiEl.checked = false;
+          date2El.hidden = true;
+          date2El.value = '';
+          STATE.todos = data.todos;
+          render();
+          return;
+        }
+        alert(data.error || 'não deu');
+      } catch (e) { alert('falha de rede'); }
+      ok.disabled = false;
+    };
+    ok.addEventListener('click', submit);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    setTimeout(() => input.focus(), 30);
+    return box;
+  }
+
+  // ---------------------------------------------------------------- evento da agenda
+  function taEventMenu(ev) {
+    const prev = document.querySelector('.td-overlay');
+    if (prev) prev.remove();
+    const back = el('div', 'td-overlay');
+    const card = el('div', 'td-card card');
+    const parents = ((STATE.todos || {}).plan_parents || []).slice()
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    const kind = ev.kind || (ev.recurring_id ? 'rotina' : 'tarefa');
+    const when = ev.all_day ? 'dia inteiro' : `${ev.hm}${ev.hm_end ? '–' + ev.hm_end : ''}`;
+    card.innerHTML = `<div class="td-head">
+        <div class="td-name" style="border:0;padding:0;font-weight:600">${esc(ev.title)}</div>
+        <button class="td-x" title="fechar">×</button>
+      </div>
+      <div class="td-sec small dim">${esc(ev.day || '')} · ${esc(when)} · ${ev.online ? '💻 online' : esc(ev.location || 'sem local')}${ev.recurring_id ? ' · 🔁 recorrente' : ''}</div>
+      <div class="td-kinds">
+        <span class="small dim">isso é:</span>
+        <button class="chip ${kind === 'rotina' ? 'neon' : ''}" data-k="rotina">🔁 rotina</button>
+        <button class="chip ${kind === 'tarefa' ? 'cyan' : ''}" data-k="tarefa">✓ tarefa</button>
+      </div>
+      ${ev.task_id ? '<div class="small" style="margin:10px 0">▣ já virou tarefa no Notion</div>' : `
+        <label class="td-note">tarefa pai<select class="ta-ev-parent">
+          <option value="">— nenhum —</option>
+          ${parents.map((p) => `<option value="${esc(p.id)}">${esc((p.icon ? p.icon + ' ' : '') + p.name)}</option>`).join('')}
+        </select></label>
+        <div class="small dim" style="margin-top:8px">${ev.recurring_id
+          ? 'evento recorrente: cria 1 tarefa só, com a data desta ocorrência.'
+          : 'cria uma tarefa com essa data/hora no Notion.'}</div>`}
+      <div class="td-actions">
+        <span class="grow"></span>
+        <button class="td-cancel">fechar</button>
+        ${ev.task_id ? '' : '<button class="td-save neon">criar tarefa</button>'}
+      </div>`;
+    back.appendChild(card);
+    back.addEventListener('click', (e) => { if (e.target === back) back.remove(); });
+    document.body.appendChild(back);
+    card.querySelector('.td-x').addEventListener('click', () => back.remove());
+    card.querySelector('.td-cancel').addEventListener('click', () => back.remove());
+    card.querySelectorAll('.td-kinds .chip').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const k = b.dataset.k;
+        card.querySelectorAll('.td-kinds .chip').forEach((x) => x.classList.remove('neon', 'cyan'));
+        b.classList.add(k === 'rotina' ? 'neon' : 'cyan');
+        ev.kind = k;
+        try {
+          const res = await fetch(API + '/agenda/kind', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind: k, event: { id: ev.id, recurring_id: ev.recurring_id, title: ev.title } }),
+          });
+          const data = await res.json();
+          if (!data.ok) alert(data.error || 'não deu');
+        } catch (err) { alert('falha de rede'); }
+      });
+    });
+    const save = card.querySelector('.td-save');
+    if (!save) return;
+    save.addEventListener('click', async () => {
+      save.disabled = true;
+      const parent_id = card.querySelector('.ta-ev-parent').value;
+      try {
+        const res = await fetch(API + '/agenda/task', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            parent_id,
+            event: {
+              id: ev.id, recurring_id: ev.recurring_id, title: ev.title,
+              start: ev.start, all_day: ev.all_day, calendar: ev.calendar,
+            },
+          }),
+        });
+        const data = await res.json();
+        if (data.ok) { STATE.todos = data.todos; back.remove(); render(); return; }
+        alert(data.error || 'não deu');
+      } catch (err) { alert('falha de rede'); }
+      save.disabled = false;
+    });
+  }
+
+  // ---------------------------------------------------------------- a aba
   function renderTarefas(main) {
     const todo = STATE.todos || {};
-    const all = todo.items || [];
-    const open = all.filter((t) => !t.done);
-    const done = all.filter((t) => t.done);
-    const card = el('div', 'card');
-    const head = el('div', 'row spread ta-head');
-    head.appendChild(el('h2', '', `${open.length} abertas · ${done.length} feitas`));
+    const r = taView();
+    const items = (todo.items || []).filter((t) => !t.done);
+    const inRange = new Set(r.dates);
+
+    const bar = el('div', 'card ta-bar');
+    const seg = el('div', 'seg');
+    for (const [v, label] of TA_VIEWS) {
+      const b = el('button', TA.view === v ? 'on' : '', label);
+      b.addEventListener('click', () => { TA.view = v; TA.off = 0; render(); });
+      seg.appendChild(b);
+    }
+    bar.appendChild(seg);
+
+    const nav = el('div', 'ag-nav');
+    if (TA.view !== 'hoje') {
+      const prev = el('button', 'btn-sm', '‹');
+      prev.addEventListener('click', () => { TA.off -= 1; render(); });
+      const next = el('button', 'btn-sm', '›');
+      next.addEventListener('click', () => { TA.off += 1; render(); });
+      nav.appendChild(prev);
+      nav.appendChild(el('span', 'ag-label', esc(taRangeLabel(r))));
+      nav.appendChild(next);
+      const hj = el('button', 'btn-sm', 'hoje');
+      hj.addEventListener('click', () => { TA.off = 0; render(); });
+      nav.appendChild(hj);
+    } else {
+      nav.appendChild(el('span', 'ag-label', esc(taRangeLabel(r))));
+    }
+    bar.appendChild(nav);
+
     const plus = el('button', 'ta-plus', '+');
     plus.title = 'nova tarefa';
-    plus.addEventListener('click', () => { TODO_ADD_OPEN = !TODO_ADD_OPEN; render(); });
-    head.appendChild(plus);
-    card.appendChild(head);
-    if (TODO_ADD_OPEN) card.appendChild(todoAddBlock(todo));
+    plus.addEventListener('click', () => { TA.add = !TA.add; render(); });
+    bar.appendChild(plus);
+    bar.appendChild(el('div', 'small dim ta-counts',
+      `${todo.open || 0} abertas · ${(todo.counts || {}).com_hora || 0} com hora`));
+    main.appendChild(bar);
 
-    if (!open.length) card.appendChild(el('div', 'empty', 'Nada pendente. 🎉'));
-    else {
-      const groups = new Map();
-      for (const t of open) {
-        const k = t.section || '';
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k).push(t);
-      }
-      const order = [];
-      for (const s of (todo.sections || [])) if (!order.includes(s)) order.push(s);
-      for (const k of groups.keys()) if (!order.includes(k)) order.push(k);
-      if (order.length <= 1) {
-        const l = el('div', 'list');
-        l.dataset.sec = order[0] || '';
-        for (const t of open) {
-          const row = todoRow(t, true, true);
-          attachTodoDrag(row, t);
-          l.appendChild(row);
-        }
-        card.appendChild(l);
-      } else {
-        for (const sec of order) {
-          const list = groups.get(sec) || [];
-          const blockedSec = (sec || '').toLowerCase() === 'blocked';
-          const sh = el('div', 'sec-head' + (blockedSec ? ' is-blocked' : ''),
-            sec ? (blockedSec ? '🚫 ' + esc(sec) : esc(sec)) : 'outras');
-          sh.dataset.sec = sec;
-          sh.appendChild(el('span', 'sec-count', String(list.length)));
-          card.appendChild(sh);
-          const l = el('div', 'list');
-          l.dataset.sec = sec;
-          if (!list.length) {
-            l.classList.add('sec-empty');
-            l.appendChild(el('div', 'small dim', 'vazia — arraste uma tarefa pra cá'));
-          }
-          for (const t of list) {
-            const row = todoRow(t, true, true);
-            attachTodoDrag(row, t);
-            l.appendChild(row);
-          }
-          card.appendChild(l);
-        }
-      }
+    if (todo.notice) {
+      const n = el('div', 'card small dim');
+      n.textContent = todo.notice;
+      main.appendChild(n);
     }
-    main.appendChild(card);
+    if (TA.add) main.appendChild(taAddBlock());
 
-    if (done.length) {
-      const d = el('details', 'card');
-      d.style.marginTop = '12px';
-      d.innerHTML = `<summary style="cursor:pointer;color:var(--ink-dim);font-size:13px">✅ feitas (${done.length})</summary>`;
-      const l = el('div', 'list');
-      l.style.marginTop = '12px';
-      for (const t of done) l.appendChild(todoRow(t, true));
-      d.appendChild(l);
-      main.appendChild(d);
+    const pc = taParentsCard(r);
+    if (pc) main.appendChild(pc);
+
+    main.appendChild(taGridCard(r));
+    main.appendChild(el('div', 'small dim ta-legend',
+      'arraste uma tarefa pra um dia (só data), pra um horário (data + hora) ou pra uma faixa · '
+      + 'clique num item da agenda pra marcar 🔁 rotina / ✓ tarefa ou criar tarefa no Notion'));
+
+    const week = items.filter((t) => t.section === 'semana');
+    const anchorOf = (t) => t.fim_date || t.inicio || '';
+    const none = items.filter((t) => t.section === 'sem-data' && !anchorOf(t));
+    const blocked = items.filter((t) => t.section === 'Blocked');
+    const other = items.filter((t) => {
+      const a = anchorOf(t);
+      return a && !inRange.has(a) && t.section !== 'semana' && !t.blocked;
+    });
+    main.appendChild(taLane('semana', 'rotina · sem data (pai on going)', week));
+    main.appendChild(taLane('sem-data', 'não prioritário (sem data)', none));
+    if (other.length) {
+      other.sort((a, b) => anchorOf(a).localeCompare(anchorOf(b)));
+      main.appendChild(taLane('', 'outras datas (fora desta visão)', other));
     }
+    if (blocked.length) main.appendChild(taLane('Blocked', '🚫 blocked', blocked));
   }
 
   // ---------------------------------------------------------------- Trânsitos
@@ -4068,341 +4877,61 @@
   }
 
 
-  // -------------------------------------------------------------- posts DJ
-  // Aba própria pra jogar post no Feed do anabastos.me/dj: só o que o site lê
-  // (dj/content/eventos.json) + mídia no NAS. Publicar abre PR, nunca push.
-  const PS = { list: [], site: {}, tags: [], loaded: false, loading: false,
-    mounted: false, open: null, busy: '', status: '' };
+  // ---------------------------------------------------------------- Música
+  // Aba Música = SoundCloud, Mídia kit e Eventos (dentro de "DJ") + Tabs.
+  // "Posts DJ" saiu: o Eventos já cobre publicar no site.
+  const MUSIC_SUBS = [['dj', 'DJ'], ['tabs', 'Tabs']];
+  const DJ_SUBS = [['soundcloud', 'SoundCloud'], ['midia', 'Mídia kit'], ['eventos', 'Eventos']];
 
-  const psUrl = (post, filename) => BASE + '/api/posts/media/' +
-    encodeURIComponent(post.id) + '/' + encodeURIComponent(filename) +
-    (QG_TOKEN ? '?t=' + encodeURIComponent(QG_TOKEN) : '');
-
-  async function psLoad() {
-    const res = await fetch(API + '/posts', { headers: { Accept: 'application/json' } });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || data.ok === false) {
-      throw new Error((data && data.error) || ('HTTP ' + res.status));
+  function subBar(items, active, onPick, activeCls) {
+    const bar = el('div', 'subbar');
+    for (const [key, label] of items) {
+      const b = el('button', 'chip' + (key === active ? ' ' + (activeCls || 'neon') : ''), esc(label));
+      b.dataset.sub = key;
+      b.addEventListener('click', () => onPick(key));
+      bar.appendChild(b);
     }
-    PS.list = data.posts || [];
-    PS.tags = data.content_tags || [];
-    PS.site = data.site || {};
+    return bar;
   }
 
-  async function psApi(path, body) {
-    const res = await fetch(API + '/posts' + path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body || {}),
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data || data.ok === false) {
-      throw new Error((data && data.error) || ('HTTP ' + res.status));
-    }
-    if (data.posts) PS.list = data.posts;
-    return data;
-  }
-
-  function psRender() {
-    if (TAB !== 'posts') return;
-    const main = $('#main');
-    main.innerHTML = '';
-    renderPosts(main);
-  }
-
-  function renderPosts(main) {
-    PS.mounted = true;
-    if (!PS.loaded && !PS.loading) {
-      PS.loading = true;
-      psLoad().then(() => { PS.loaded = true; PS.loading = false; psRender(); })
-        .catch((e) => {
-          PS.loading = false;
-          main.innerHTML = '';
-          main.appendChild(el('div', 'banner', '⚠️ ' + esc(e.message || String(e))));
-        });
-    }
-    if (!PS.loaded) {
-      main.appendChild(el('div', 'card',
-        '<div class="skel" style="width:34%"></div><div class="skel" style="width:62%"></div>' +
-        '<div class="skel" style="width:26%"></div>'));
-      return;
-    }
-    if (PS.status) {
-      main.appendChild(el('div', 'banner ' + (PS.status.startsWith('✓') ? 'ok' : ''), esc(PS.status)));
-    }
-    main.appendChild(psForm(null));
-    if (PS.open) main.appendChild(psForm(PS.open));
-    main.appendChild(psList());
-  }
-
-  function psList() {
-    const card = el('div', 'card');
-    card.appendChild(el('h3', '', '🗂 Posts (' + PS.list.length + ')'));
-    if (!PS.list.length) {
-      card.appendChild(el('div', 'empty', 'Nenhum post ainda — o primeiro sai aí em cima.'));
-    }
-    const box = el('div', 'list');
-    PS.list.forEach((p) => {
-      const item = el('div', 'item ev-item' + (PS.open && PS.open.id === p.id ? ' on' : ''));
-      const d = (p.date || '').split('-');
-      item.appendChild(el('div', 'when', (d.length === 3 ? d[2] + '/' + d[1] : '') +
-        '<div class="tiny dim">' + esc((p.content || []).join(' · ')) + '</div>'));
-      const what = el('div', 'what');
-      what.appendChild(el('b', '', esc(p.title || '(sem título)')));
-      const bits = [];
-      if (p.local) bits.push(p.local);
-      if ((p.genero || []).length) bits.push(p.genero.join(', '));
-      const nm = (p.media || []).length;
-      if (nm) bits.push(nm + ' arquivo' + (nm > 1 ? 's' : ''));
-      if (p.publish && p.publish.pr) bits.push('PR aberto');
-      what.appendChild(el('div', 'meta', esc(bits.join(' · '))));
-      item.appendChild(what);
-      item.appendChild(el('span', 'tiny dim', '›'));
-      item.addEventListener('click', () => {
-        PS.open = (PS.open && PS.open.id === p.id) ? null : p;
-        PS.status = '';
-        psRender();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      });
-      box.appendChild(item);
-    });
-    card.appendChild(box);
-    card.appendChild(el('div', 'tiny dim',
-      'Vai pro Feed do site por PR em ' +
-      esc((PS.site && PS.site.repo) || 'anabastos/anabastos.github.io') +
-      ' · mídia fica no NAS em data/posts/&lt;id&gt;/media'));
-    return card;
-  }
-
-  function psForm(post) {
-    const isNew = !post;
-    const card = el('div', 'card' + (isNew ? '' : ' ev-detail'));
-    const row = el('div', 'row spread wrap');
-    row.appendChild(el('h3', '', isNew ? '➕ Post novo no Feed' : '✏️ ' + esc(post.title || 'post')));
-    if (!isNew) {
-      const close = el('button', 'btn-sm', 'fechar ×');
-      close.addEventListener('click', () => { PS.open = null; PS.status = ''; psRender(); });
-      row.appendChild(close);
-    }
-    card.appendChild(row);
-    card.appendChild(el('div', 'tiny dim', isNew
-      ? 'Vai pro Feed de anabastos.me/dj. Publicar abre um PR — o site só muda depois do merge.'
-      : 'Publicar de novo atualiza a mesma entrada, no mesmo PR.'));
-
-    const values = post || { title: '', date: (STATE && STATE.date) || '', genero: [],
-      content: ['post'], instagram: '', youtube: '', soundcloud: '', local: '' };
-    const form = el('div', 'ev-form');
-    const t = evInput('text', values.title || '', 'ex.: Sirikutico · Edição 2');
-    const d = evInput('date', String(values.date || '').slice(0, 10), null);
-    const g = evInput('text', (values.genero || []).join(', '), 'ex.: Drum n Bass, UK Garage');
-    const l = evInput('text', values.local || '', 'ex.: R Boraceia 176 — Barra Funda');
-    form.appendChild(evField('Título', t, 'wide'));
-    form.appendChild(evField('Data', d));
-    form.appendChild(evField('Gêneros (vírgula)', g));
-    form.appendChild(evField('Local', l, 'wide'));
-    const sI = evInput('text', values.instagram || '', 'https://instagram.com/p/…');
-    const sY = evInput('text', values.youtube || '', 'https://youtu.be/…');
-    const sS = evInput('text', values.soundcloud || '', 'https://soundcloud.com/djrambda/…');
-    form.appendChild(evField('Instagram', sI, 'wide'));
-    form.appendChild(evField('YouTube', sY, 'wide'));
-    form.appendChild(evField('SoundCloud', sS, 'wide'));
-    card.appendChild(form);
-
-    const chips = {};
-    (values.content || []).forEach((c) => { chips[c] = true; });
-    const tags = (PS.tags && PS.tags.length) ? PS.tags : ['post'];
-    const chipsRow = el('div', 'row wrap ev-chips');
-    chipsRow.appendChild(el('span', 'field-label', 'conteúdo'));
-    tags.forEach((tag) => {
-      const c = el('button', 'chip toggle' + (chips[tag] ? ' on' : ''), esc(tag));
-      c.type = 'button';
-      c.addEventListener('click', () => {
-        chips[tag] = !chips[tag];
-        c.classList.toggle('on', chips[tag]);
-      });
-      chipsRow.appendChild(c);
-    });
-    card.appendChild(chipsRow);
-
-    const collect = () => ({
-      title: t.value.trim(), date: d.value, local: l.value.trim(),
-      genero: g.value, content: tags.filter((x) => chips[x]),
-      instagram: sI.value, youtube: sY.value, soundcloud: sS.value,
-    });
-
-    if (!isNew) {
-      const grid = el('div', 'ev-thumbs');
-      (post.media || []).forEach((m) => {
-        const box = el('div', 'ev-thumb' + (post.cover === m.filename ? ' ps-capa' : ''));
-        if (m.kind === 'image') {
-          const img = document.createElement('img');
-          img.src = psUrl(post, m.filename); img.alt = m.filename;
-          img.loading = 'lazy';
-          box.appendChild(img);
-        } else if (m.kind === 'video') {
-          const v = document.createElement('video');
-          v.src = psUrl(post, m.filename); v.controls = true; v.preload = 'metadata';
-          box.appendChild(v);
-        } else {
-          box.appendChild(el('div', 'ev-fileicon', m.kind === 'audio' ? '🎵' : '📄'));
-        }
-        const bar = el('div', 'ev-thumbbar');
-        bar.appendChild(el('span', 'tiny dim', esc(m.filename)));
-        if (m.kind === 'image') {
-          const capBtn = el('button', 'btn-x', post.cover === m.filename ? '★' : '☆');
-          capBtn.title = 'usar como capa no site';
-          capBtn.addEventListener('click', async () => {
-            try {
-              const out = await psApi('/update', Object.assign(collect(),
-                { id: post.id, cover: m.filename }));
-              PS.open = out.post;
-              PS.status = '✓ capa: ' + m.filename;
-            } catch (e) { PS.status = '⚠️ ' + e.message; }
-            psRender();
-          });
-          bar.appendChild(capBtn);
-        }
-        const del = el('button', 'btn-x', '×');
-        del.title = 'remover';
-        del.addEventListener('click', async () => {
-          try {
-            const out = await psApi('/media/delete', { id: post.id, filename: m.filename });
-            PS.open = out.post;
-            PS.status = '✓ arquivo removido';
-          } catch (e) { PS.status = '⚠️ ' + e.message; }
-          psRender();
-        });
-        bar.appendChild(del);
-        box.appendChild(bar);
-        grid.appendChild(box);
-      });
-      if (!(post.media || []).length) grid.appendChild(el('div', 'empty', 'Sem mídia ainda.'));
-      card.appendChild(grid);
-    }
-
-    const up = document.createElement('input');
-    up.type = 'file'; up.multiple = true; up.className = 'ev-file';
-    up.accept = 'image/*,video/*';
-    up.addEventListener('change', async () => {
-      const files = Array.prototype.slice.call(up.files || []);
-      if (!files.length) return;
-      if (isNew && !t.value.trim()) {
-        PS.status = '⚠️ dá um título antes de subir a mídia';
-        psRender();
-        return;
+  function resetTabState(t) {
+    if (t !== 'roteiros') { WR.mounted = false; }
+    else if (!WR.open) { WR.loaded = false; WR.loading = false; }
+    if (t !== 'guardaroupa') { WH.mounted = false; } else { WH.loaded = false; WH.loading = false; }
+    if (t !== 'zap') { ZAP.mounted = false; } else { ZAP.loaded = false; ZAP.loading = false; }
+    if (t === 'musica') {
+      if (MUS === 'tabs') { SH.loaded = false; SH.loading = false; return; }
+      if (MUS === 'dj') {
+        if (MUS_DJ === 'eventos') { EV.loaded = false; EV.loading = false; }
+        if (MUS_DJ === 'midia') { MK.loaded = false; MK.loading = false; }
+        if (MUS_DJ === 'soundcloud') { SC.loaded = false; SC.loading = false; }
       }
-      PS.busy = 'upload';
-      try {
-        let target = post;
-        if (!target) {
-          target = (await psApi('/create', collect())).post;
-          psLoad();
-        }
-        let ok = 0;
-        for (const f of files) {
-          PS.status = 'enviando ' + f.name + '…';
-          psRender();
-          const b64 = await new Promise((resolve, reject) => {
-            const fr = new FileReader();
-            fr.onload = () => resolve(String(fr.result).split(',')[1] || '');
-            fr.onerror = reject;
-            fr.readAsDataURL(f);
-          });
-          const out = await psApi('/media', { id: target.id, filename: f.name, data: b64 });
-          target = out.post;
-          ok += 1;
-        }
-        PS.open = PS.list.find((p) => p.id === target.id) || target;
-        PS.status = '✓ ' + ok + ' arquivo(s) no post';
-      } catch (e) { PS.status = '⚠️ ' + e.message; }
-      PS.busy = '';
-      psRender();
-    });
-    const upRow = el('div', 'row wrap ev-actions');
-    upRow.appendChild(up);
-    upRow.appendChild(el('span', 'tiny dim',
-      isNew ? 'escolher imagem já cria o post e sobe os arquivos' : 'flyer, foto ou vídeo curto'));
-    card.appendChild(upRow);
-
-    const acts = el('div', 'row wrap ev-actions');
-    if (isNew) {
-      const create = el('button', 'btn-neon', PS.busy === 'create' ? 'salvando…' : 'Salvar post');
-      create.disabled = !!PS.busy;
-      create.addEventListener('click', async () => {
-        if (PS.busy) return;
-        if (!t.value.trim()) { PS.status = '⚠️ dá um título pro post'; psRender(); return; }
-        PS.busy = 'create';
-        try {
-          const out = await psApi('/create', collect());
-          PS.open = out.post;
-          PS.status = '✓ post salvo — agora dá pra subir flyer e publicar';
-        } catch (e) { PS.status = '⚠️ ' + e.message; }
-        PS.busy = '';
-        psRender();
-      });
-      acts.appendChild(create);
-      acts.appendChild(el('span', 'tiny dim', 'salva no NAS; publicar é o passo de baixo'));
-    } else {
-      const save = el('button', 'btn-sm', PS.busy === 'save' ? 'salvando…' : 'Salvar alterações');
-      save.disabled = !!PS.busy;
-      save.addEventListener('click', async () => {
-        if (PS.busy) return;
-        PS.busy = 'save';
-        try {
-          const out = await psApi('/update', Object.assign(collect(), { id: post.id }));
-          PS.open = out.post;
-          PS.status = '✓ alterações salvas';
-        } catch (e) { PS.status = '⚠️ ' + e.message; }
-        PS.busy = '';
-        psRender();
-      });
-      acts.appendChild(save);
-
-      const pub = el('button', 'btn-neon', PS.busy === 'publish' ? 'publicando…' : 'Publicar no site (PR)');
-      pub.disabled = !!PS.busy;
-      pub.addEventListener('click', async () => {
-        if (PS.busy) return;
-        PS.busy = 'publish';
-        PS.status = 'montando o PR…';
-        psRender();
-        try {
-          await psApi('/update', Object.assign(collect(), { id: post.id }));
-          const out = await psApi('/publish', { id: post.id });
-          PS.open = out.post;
-          const p = out.post.publish || {};
-          PS.status = '✓ PR ' + (p.number ? '#' + p.number : '') +
-            (p.action === 'atualizado' ? ' atualizado — ' : ' criado — ') + (p.pr || '');
-        } catch (e) { PS.status = '⚠️ ' + e.message; }
-        PS.busy = '';
-        psRender();
-      });
-      acts.appendChild(pub);
-
-      const del = el('button', 'btn-sm', 'apagar post');
-      del.disabled = !!PS.busy;
-      del.addEventListener('click', async () => {
-        if (!confirm('Apagar este post do QG? (a mídia vai pra lixeira)')) return;
-        try {
-          await psApi('/delete', { id: post.id });
-          PS.open = null;
-          PS.status = '✓ post apagado';
-        } catch (e) { PS.status = '⚠️ ' + e.message; }
-        psRender();
-      });
-      acts.appendChild(del);
     }
-    card.appendChild(acts);
+  }
 
-    const pr = (post && post.publish) || {};
-    if (pr.pr) {
-      const line = el('div', 'small');
-      line.innerHTML = 'PR: <a href="' + esc(pr.pr) + '" target="_blank" rel="noreferrer">' +
-        esc(pr.pr) + '</a> · ' + esc(pr.action || '') + ' · ' + (pr.files || 0) + ' arquivo(s)' +
-        ((pr.skipped || []).length ? ' · fora do PR (>20 MB): ' + esc(pr.skipped.join(', ')) : '');
-      card.appendChild(line);
-    } else if (!isNew) {
-      card.appendChild(el('div', 'tiny dim', 'ainda não publicado no site'));
-    }
-    return card;
+  function renderMusica(main) {
+    const wrap = el('div', 'music');
+    wrap.appendChild(subBar(MUSIC_SUBS, MUS, (key) => {
+      MUS = key;
+      FORCE_RENDER = true;
+      resetTabState('musica');
+      render();
+    }));
+    const body = el('div', 'music-body');
+    wrap.appendChild(body);
+    main.appendChild(wrap);
+    if (MUS === 'tabs') { renderTabs(body); return; }
+    body.appendChild(subBar(DJ_SUBS, MUS_DJ, (key) => {
+      MUS_DJ = key;
+      FORCE_RENDER = true;
+      resetTabState('musica');
+      render();
+    }, 'cyan'));
+    const pane = el('div', 'dj-pane');
+    body.appendChild(pane);
+    if (MUS_DJ === 'eventos') renderEventos(pane);
+    else if (MUS_DJ === 'midia') renderMidiaKit(pane);
+    else renderSoundCloudTab(pane);
   }
 
   $('#tabs').addEventListener('click', (ev) => {
@@ -4410,17 +4939,7 @@
     if (!b) return;
     TAB = b.dataset.tab;
     FORCE_RENDER = true;
-    if (TAB !== 'eventos') { EV.mounted = false; }
-    else { EV.loaded = false; EV.loading = false; }   // volta na aba = busca de novo
-    if (TAB !== 'tabs') { SH.mounted = false; }
-    else { SH.loaded = false; SH.loading = false; }
-    if (TAB !== 'roteiros') { WR.mounted = false; }
-    else if (!WR.open) { WR.loaded = false; WR.loading = false; }
-    if (TAB !== 'midia') { MK.mounted = false; } else { MK.loaded = false; MK.loading = false; }
-    if (TAB !== 'soundcloud') { SC.mounted = false; } else { SC.loaded = false; SC.loading = false; }
-    if (TAB !== 'posts') { PS.mounted = false; } else { PS.loaded = false; PS.loading = false; }
-    if (TAB !== 'guardaroupa') { WH.mounted = false; } else { WH.loaded = false; WH.loading = false; }
-    if (TAB !== 'zap') { ZAP.mounted = false; } else { ZAP.loaded = false; ZAP.loading = false; }
+    resetTabState(TAB);
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === b));
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
