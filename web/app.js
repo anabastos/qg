@@ -1318,7 +1318,7 @@
   // "esta semana" = domingo dela; pra "não prioritário" = sem data nenhuma.
   // Os itens da agenda podem ser marcados como `rotina` (recorrente, hábito) ou
   // `tarefa`, e viram tarefa no Notion com um clique (com tarefa pai).
-  const TA = { view: 'dia', off: 0, add: false };
+  const TA = { view: 'dia', off: 0, add: false, orfaos: false };
   const TA_VIEWS = [['dia', 'dia'], ['3d', '3 dias'], ['semana', 'semana'], ['14', '14 dias'], ['mes', 'mês']];
   const TG_HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
 
@@ -2049,14 +2049,28 @@
 
     const week = items.filter((t) => t.section === 'semana');
     const anchorOf = (t) => t.fim_date || t.inicio || '';
-    const none = items.filter((t) => t.section === 'sem-data' && !anchorOf(t));
+    // "não prioritário (sem data)" mostra só as tarefas FILHAS: as páginas sem
+    // projeto (guarda-chuva tipo Chess/Piano/CONTEUDOS) são card pai, não tarefa.
+    // As soltas ficam atrás do botão — some da vista, nunca do Notion.
+    const noneAll = items.filter((t) => t.section === 'sem-data' && !anchorOf(t));
+    const none = noneAll.filter((t) => t.parent);
+    const noneSoltas = noneAll.filter((t) => !t.parent);
     const blocked = items.filter((t) => t.section === 'Blocked');
     const other = items.filter((t) => {
       const a = anchorOf(t);
       return a && !inRange.has(a) && t.section !== 'semana' && !t.blocked;
     });
     main.appendChild(taLane('semana', 'rotina · sem data (pai on going)', week));
-    main.appendChild(taLane('sem-data', 'não prioritário (sem data)', none));
+    const lane = taLane('sem-data', 'não prioritário (sem data)', TA.orfaos ? none.concat(noneSoltas) : none);
+    if (noneSoltas.length) {
+      const foot = el('div', 'small dim ta-lane-foot');
+      const b = el('button', 'btn-sm', TA.orfaos ? 'esconder sem projeto' : `mostrar ${noneSoltas.length} sem projeto`);
+      b.addEventListener('click', () => { TA.orfaos = !TA.orfaos; render(); });
+      foot.appendChild(b);
+      foot.appendChild(el('span', '', ' páginas sem projeto ficam fora da lista'));
+      lane.appendChild(foot);
+    }
+    main.appendChild(lane);
     if (other.length) {
       other.sort((a, b) => anchorOf(a).localeCompare(anchorOf(b)));
       main.appendChild(taLane('', 'outras datas (fora desta visão)', other));

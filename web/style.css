@@ -967,6 +967,8 @@ input[type="file"]::file-selector-button:hover {
   border: 1px dashed var(--line);
 }
 .tg-lane .ta-chip { cursor: pointer; }
+.tg-lane-card .ta-lane-foot { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+.tg-lane-card .ta-lane-foot .btn-sm { padding: 3px 9px; font-size: 11.5px; }
 
 .tg-mhead { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-bottom: 4px; }
 .tg-mh { font-size: 10.5px; color: var(--ink-dim); text-transform: lowercase; padding: 0 4px; }
