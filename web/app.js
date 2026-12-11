@@ -912,21 +912,7 @@
       statusSel.appendChild(o);
     }
     const parentSel = card.querySelector('.td-parent');
-    const none = el('option', '', '— nenhum —');
-    none.value = '';
-    parentSel.appendChild(none);
-    for (const p of (opts.parents || [])) {
-      const o = el('option', '', esc(p.name));
-      o.value = p.id;
-      if (p.id === task.parent_id) o.selected = true;
-      parentSel.appendChild(o);
-    }
-    if (task.parent_id && !(opts.parents || []).some((p) => p.id === task.parent_id)) {
-      const o = el('option', '', esc(task.parent_name || '(pai)'));
-      o.value = task.parent_id;
-      o.selected = true;
-      parentSel.appendChild(o);
-    }
+    taFillParents(parentSel, opts.parents || [], task.parent_id || '', task.parent_name);
 
     const catWrap = card.querySelector('.td-cats');
     for (const c of cats) {
@@ -1318,13 +1304,47 @@
   // "esta semana" = domingo dela; pra "não prioritário" = sem data nenhuma.
   // Os itens da agenda podem ser marcados como `rotina` (recorrente, hábito) ou
   // `tarefa`, e viram tarefa no Notion com um clique (com tarefa pai).
-  const TA = { view: 'dia', off: 0, add: false, orfaos: false };
+  const TA = { view: 'dia', off: 0, add: false, orfaos: false, parent: '' };
   const TA_VIEWS = [['dia', 'dia'], ['3d', '3 dias'], ['semana', 'semana'], ['14', '14 dias'], ['mes', 'mês']];
   const TG_HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
 
   function taToday() { return (STATE.todos || {}).today || STATE.date || ''; }
   function taTasks() { return ((STATE.todos || {}).items || []); }
   function taLinks() { return (STATE.links || {}); }
+
+  // seletor de "tarefa pai", comum ao formulário de nova tarefa e ao painel do card:
+  // projetos (páginas com sub-itens) primeiro, páginas soltas depois — é o que separa
+  // "projeto" de tarefa avulsa na hora de escolher o pai no Notion.
+  function taFillParents(sel, parents, current, currentName) {
+    const norm = (s) => String(s || '').replace(/-/g, '');
+    const cur = norm(current);
+    sel.innerHTML = '';
+    const none = el('option', '', '— sem pai —');
+    none.value = '';
+    if (!cur) none.selected = true;
+    sel.appendChild(none);
+    const add = (p, parent) => {
+      const o = el('option', '', esc((p.icon ? p.icon + ' ' : '') + p.name));
+      o.value = p.id;
+      if (norm(p.id) === cur) o.selected = true;
+      parent.appendChild(o);
+    };
+    const groups = [['projetos', parents.filter((p) => p.is_parent)],
+                    ['páginas soltas', parents.filter((p) => !p.is_parent)]];
+    for (const [label, group] of groups) {
+      if (!group.length) continue;
+      const g = el('optgroup');
+      g.label = label;
+      sel.appendChild(g);
+      group.forEach((p) => add(p, g));
+    }
+    if (cur && !parents.some((p) => norm(p.id) === cur)) {
+      const o = el('option', '', esc(currentName || '(pai atual)'));
+      o.value = current || '';
+      o.selected = true;
+      sel.appendChild(o);
+    }
+  }
 
   function taAgendaMap() {
     const m = {};
@@ -1841,11 +1861,12 @@
         </label>
         <input type="date" class="ta-date2" hidden>
         <input type="time" class="ta-hm">
+        <select class="ta-parent-sel" title="tarefa pai: vira sub-item desse projeto no Notion"></select>
         <label class="chip check"><input type="checkbox" class="ta-fast"> ⚡ fast</label>
         <label class="chip check"><input type="checkbox" class="ta-agenda"> 📅 agenda</label>
         <button class="ta-ok">adicionar</button>
       </div>
-      <div class="small dim ta-add-hint">um dia = data única (só Fim no Notion) · 📆 marca dois dias e a tarefa ocupa o intervalo · ⚡ fast = prioridade do dia · 📅 agenda = cria o evento (só com hora)</div>`;
+      <div class="small dim ta-add-hint">um dia = data única (só Fim no Notion) · 📆 marca dois dias e a tarefa ocupa o intervalo · 🧩 pai = a tarefa nasce dentro do projeto · ⚡ fast = prioridade do dia · 📅 agenda = cria o evento (só com hora)</div>`;
     const input = box.querySelector('.ta-input');
     const ok = box.querySelector('.ta-ok');
     const dateEl = box.querySelector('.ta-date');
@@ -1854,6 +1875,8 @@
     const hmEl = box.querySelector('.ta-hm');
     const fastEl = box.querySelector('.ta-fast');
     const agendaEl = box.querySelector('.ta-agenda');
+    const parentEl = box.querySelector('.ta-parent-sel');
+    taFillParents(parentEl, (STATE.todos || {}).parent_options || [], TA.parent || '');
     const chips = [...box.querySelectorAll('.ta-secs .chip')];
     const setPick = (v) => {
       pick = v;
@@ -1886,7 +1909,7 @@
       try {
         const res = await fetch(API + '/todo/add', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, section, inicio, hm, fast: fastEl.checked, agenda: agendaEl.checked && !!hm }),
+          body: JSON.stringify({ text, section, inicio, hm, fast: fastEl.checked, agenda: agendaEl.checked && !!hm, parent_id: parentEl.value || '' }),
         });
         const data = await res.json();
         if (data.ok) {
@@ -1903,6 +1926,8 @@
           multiEl.checked = false;
           date2El.hidden = true;
           date2El.value = '';
+          // lembra o projeto escolhido: ela costuma cadastrar várias tarefas do mesmo pai
+          TA.parent = parentEl.value || '';
           STATE.todos = data.todos;
           render();
           return;

@@ -691,11 +691,14 @@ class Handler(BaseHTTPRequestHandler):
         inicio = str(body.get("inicio") or "").strip()[:10]
         fast = bool(body.get("fast"))
         agenda = bool(body.get("agenda"))
+        parent_id = str(body.get("parent_id") or "").strip()
         log(f"todo: + {text[:40]!r} em {section or '(sem secao)'}"
             + (f" {hm}" if hm else "") + (" [fast]" if fast else "")
             + (" [agenda]" if agenda else "")
-            + (f" [inicio {inicio}]" if inicio else ""))
-        return self._todo_response(notion_todo.add, text, section, hm, fast, agenda, inicio)
+            + (f" [inicio {inicio}]" if inicio else "")
+            + (f" [pai {parent_id}]" if parent_id else ""))
+        return self._todo_response(notion_todo.add, text, section, hm, fast, agenda,
+                                   inicio, parent_id)
 
     def agenda_kind(self, body: dict) -> None:
         """Marca um evento da agenda como `rotina` ou `tarefa` (vale pra série toda)."""

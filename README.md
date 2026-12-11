@@ -63,6 +63,11 @@ lixeira do Notion** — o board fica só com o que está aberto.
 - **+** cria tarefa na data source. O dia escolhido vira o `Fim`; marcando
   **📆 tem data de fim diferente** aparece um segundo campo e a tarefa nasce como
   intervalo (`Início` → `Fim`). Pedir "esta semana" salva **sem data** (rotina).
+- **🧩 tarefa pai** no formulário do **+** (e o campo **Pai** no painel do card): a
+  tarefa nasce como **sub-item** do projeto escolhido (`Parent item` no Notion). A
+  lista vem em dois grupos — **projetos** (páginas que já têm sub-tarefas) e **páginas
+  soltas** — e o `+` lembra o último pai escolhido, pra cadastrar várias tarefas do
+  mesmo projeto em sequência. Trocar o pai no painel do card move a tarefa de projeto.
 - **Arrastar** troca o `Fim` (soltar num horário grava data + hora).
 - **Faixa "rotina · sem data (pai on going)"**: só tarefa **sem data nenhuma** cujo
   projeto pai está `On going` — retrato do que não tem dia marcado. `Bloqueada` vai

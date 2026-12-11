@@ -845,10 +845,12 @@ input[type="file"]::file-selector-button:hover {
 .ta-counts { margin-left: auto; }
 .ta-add { margin-bottom: 10px; }
 .ta-add .ta-row { align-items: center; }
-.ta-add .ta-date, .ta-add .ta-date2, .ta-add .ta-hm {
+.ta-add .ta-date, .ta-add .ta-date2, .ta-add .ta-hm, .ta-add .ta-parent-sel {
   background: var(--card-2); color: var(--ink); border: 1px solid var(--line);
   border-radius: 10px; padding: 6px 8px; font-size: 12.5px; color-scheme: dark;
 }
+.ta-add .ta-parent-sel { max-width: 240px; text-overflow: ellipsis; }
+.ta-add .ta-parent-sel:focus { outline: none; border-color: var(--neon); }
 .ta-add .ta-date2 { border-color: var(--neon); }
 .ta-add-hint { margin-top: 6px; }
 .chip.check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }

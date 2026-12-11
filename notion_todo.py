@@ -238,6 +238,15 @@ def build(force: bool = False, keep_parents: bool = False) -> dict:
         "fim": i.get("fim_date"), "kids": i.get("kids", 0), "status": i.get("status"),
     } for i in all_items if i["is_parent"]]
 
+    # candidatos a **tarefa pai**: páginas sem `Parent item` (guarda-chuva e soltas).
+    # Vão no payload pra que criar e editar tarefa escolham o projeto sem outra
+    # request; `is_parent` separa os projetos das páginas soltas no optgroup do select.
+    parent_options = [{
+        "id": i["id"], "name": i["name"], "icon": i.get("icon") or "",
+        "kids": i.get("kids", 0), "is_parent": bool(i["is_parent"]), "status": i.get("status"),
+    } for i in all_items if not i.get("parent_id")]
+    parent_options.sort(key=lambda p: (not p["is_parent"], p["name"].lower()))
+
     data = {
         "ok": True,
         "source": "notion",
@@ -259,6 +268,7 @@ def build(force: bool = False, keep_parents: bool = False) -> dict:
         },
         "parents_hidden": sum(1 for i in all_items if i["is_parent"]),
         "plan_parents": plan_parents,
+        "parent_options": parent_options,
     }
     return data
 
@@ -330,12 +340,13 @@ def fim_from_section(section: str, hm: str = "") -> str | None:
 
 
 def add(text: str, section: str = "", hm: str = "", fast: bool = False,
-        agenda: bool = False, inicio: str = "") -> dict:
+        agenda: bool = False, inicio: str = "", parent_id: str = "") -> dict:
     """Cria a tarefa no Notion.
 
     `section` é o **Fim** (data, `semana`, `sem-data` ou data+hora). `inicio`, quando
     vem, marca que a tarefa é um intervalo (`Início` → `Fim`); sem ele a tarefa fica
-    com uma data só, como ela pediu.
+    com uma data só, como ela pediu. `parent_id` já nasce como sub-item do projeto
+    escolhido (a "tarefa pai" do formulário).
     """
     name = re.sub(r"\s+", " ", str(text or "")).strip()
     if not name:
@@ -350,10 +361,13 @@ def add(text: str, section: str = "", hm: str = "", fast: bool = False,
             raise ValueError(f"data de início inválida: {ini}") from exc
         if fim and ini > fim[:10]:
             ini, fim = fim[:10], ini
-    page = notion_api.create_task(name, fim=fim, inicio=ini, fast=bool(fast))
+    parent = _page_id(parent_id) if str(parent_id or "").strip() else None
+    page = notion_api.create_task(name, fim=fim, inicio=ini, fast=bool(fast),
+                                  parent_id=parent)
     invalidate()
     out = build(force=True)
-    out["created"] = {"id": page.get("id"), "name": name, "fim": fim}
+    out["created"] = {"id": page.get("id"), "name": name, "fim": fim,
+                      "parent_id": parent}
     if agenda and fim:
         import calendar_bridge  # noqa: PLC0415
         try:
@@ -442,9 +456,10 @@ def detail(tid: str) -> dict:
     me = next((i for i in items if _norm(i["id"]) == pid), None)
     # pais = páginas sem `Parent item` (inclui as guarda-chuva e as soltas);
     # a lista da aba Tarefas não as mostra, mas o seletor do painel precisa delas.
-    parents = [{"id": i["id"], "name": i["name"]}
+    parents = [{"id": i["id"], "name": i["name"], "icon": i.get("icon") or "",
+                "kids": i.get("kids", 0), "is_parent": bool(i["is_parent"])}
                for i in items if not i.get("parent_id") and _norm(i["id"]) != pid]
-    parents.sort(key=lambda p: p["name"].lower())
+    parents.sort(key=lambda p: (not p["is_parent"], p["name"].lower()))
     siblings = [{"id": i["id"], "name": i["name"]}
                 for i in items if i.get("parent_id") and _norm(i["parent_id"]) == pid]
 
