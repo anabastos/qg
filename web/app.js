@@ -137,6 +137,10 @@
 
   function inline(s) {
     return s
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/(^|[\s(])(https?:\/\/[^\s<>()]+)/g,
+        '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[\s(])\*([^*\n]+?)\*(?=[\s).,;:!?]|$)/g, '$1<strong>$2</strong>')
       .replace(/(^|[\s(])_([^_\n]+?)_(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>')
@@ -3418,7 +3422,8 @@
   const WR = { projects: [], kinds: [], open: null, model: '',
                draft: { name: '', kind: 'roteiro de vídeo', tone: '', audience: '', brief: '' },
                msg: '', loaded: false, loading: false, mounted: false,
-               status: '', busy: false, editScript: false };
+               status: '', busy: false, editScript: false,
+               briefEdit: false, dp: {}, refUrl: '', refLabel: '' };
 
   function wMd(text) {
     if (!text) return '';
@@ -3584,7 +3589,7 @@
     const top = el('div', 'row spread wrap');
     top.appendChild(el('h3', '', '✍️ ' + esc(p.name)));
     const close = el('button', 'btn-sm', 'fechar ×');
-    close.addEventListener('click', () => { WR.open = null; WR.status = ''; WR.editScript = false; wrRender(); });
+    close.addEventListener('click', () => { WR.open = null; WR.status = ''; WR.editScript = false; WR.briefEdit = false; WR.dp = {}; WR.refUrl = ''; WR.refLabel = ''; wrRender(); });
     top.appendChild(close);
     card.appendChild(top);
 
@@ -3594,6 +3599,130 @@
     if (p.tone) chips.appendChild(evChip(p.tone, 'orchid'));
     chips.appendChild(evChip((p.messages || []).length + ' mensagens', 'moss'));
     card.appendChild(chips);
+
+    // -------------------------------------------------- briefing (visível e editável)
+    if (!WR.dp || WR.dp.id !== p.id) {
+      WR.dp = { id: p.id, kind: p.kind || '', tone: p.tone || '',
+                audience: p.audience || '', brief: p.brief || '' };
+      WR.briefEdit = false;
+    }
+    const bBox = el('div', 'wr-brief');
+    const bHead = el('div', 'row spread wrap');
+    bHead.appendChild(el('div', 'field-label', 'briefing'));
+    const bBtn = el('button', 'btn-sm', WR.briefEdit ? 'fechar' : 'editar');
+    bBtn.addEventListener('click', () => { WR.briefEdit = !WR.briefEdit; wrRender(); });
+    bHead.appendChild(bBtn);
+    bBox.appendChild(bHead);
+    if (WR.briefEdit) {
+      const bf = el('div', 'ev-form');
+      const d = WR.dp;
+      const kk = document.createElement('select');
+      (WR.kinds.length ? WR.kinds : [p.kind || 'roteiro de vídeo']).forEach((kind) => {
+        const o = document.createElement('option');
+        o.value = kind; o.textContent = kind;
+        if (d.kind === kind) o.selected = true;
+        kk.appendChild(o);
+      });
+      const kt = evInput('text', d.tone, 'ex.: cru, direto, sem hype');
+      const ka = evInput('text', d.audience, 'ex.: público de dnb/hardcore em SP');
+      const kb = document.createElement('textarea');
+      kb.rows = 3; kb.value = d.brief || '';
+      kb.placeholder = 'o que é, pra quem, o que não pode faltar';
+      kk.addEventListener('change', () => { d.kind = kk.value; });
+      kt.addEventListener('input', () => { d.tone = kt.value; });
+      ka.addEventListener('input', () => { d.audience = ka.value; });
+      kb.addEventListener('input', () => { d.brief = kb.value; });
+      bf.appendChild(evField('Tipo', kk));
+      bf.appendChild(evField('Tom', kt));
+      bf.appendChild(evField('Público', ka));
+      bf.appendChild(evField('Briefing', kb, 'wide'));
+      bBox.appendChild(bf);
+      const bSave = el('button', 'btn-neon', 'salvar briefing');
+      bSave.addEventListener('click', async () => {
+        try {
+          const out = await wrApi('/update', { id: p.id, kind: d.kind, tone: d.tone,
+                                               audience: d.audience, brief: d.brief });
+          WR.open = out.project;
+          WR.status = '✓ briefing salvo';
+          WR.briefEdit = false;
+        } catch (e) { WR.status = '⚠️ ' + e.message; }
+        wrRender();
+      });
+      bBox.appendChild(bSave);
+    } else {
+      const linhas = [];
+      if (p.kind) linhas.push(['Tipo', p.kind]);
+      if (p.tone) linhas.push(['Tom', p.tone]);
+      if (p.audience) linhas.push(['Público', p.audience]);
+      if (p.brief) linhas.push(['Brief', p.brief]);
+      if (linhas.length) {
+        const dl = el('div', 'wr-brief-list');
+        linhas.forEach(([k, v]) => {
+          const row = el('div', 'wr-brief-row');
+          row.appendChild(el('span', 'wr-brief-k', esc(k)));
+          row.appendChild(el('span', 'wr-brief-v', esc(v)));
+          dl.appendChild(row);
+        });
+        bBox.appendChild(dl);
+      } else {
+        bBox.appendChild(el('div', 'tiny dim', 'sem briefing — clica em editar pra preencher'));
+      }
+    }
+    card.appendChild(bBox);
+
+    // -------------------------------------------------- referências (links)
+    const rBox = el('div', 'wr-refs');
+    const rHead = el('div', 'field-label', 'referências (links)');
+    rBox.appendChild(rHead);
+    const refs = p.refs || [];
+    const rList = el('div', 'wr-ref-list');
+    refs.forEach((r, i) => {
+      const row = el('div', 'wr-ref-row');
+      const a = document.createElement('a');
+      a.href = r.url; a.target = '_blank'; a.rel = 'noopener';
+      a.textContent = r.label ? r.label : r.url.replace(/^https?:\/\//, '');
+      a.title = r.url;
+      row.appendChild(a);
+      const x = el('button', 'btn-sm', '×');
+      x.title = 'remover referência';
+      x.addEventListener('click', async () => {
+        const novo = (WR.open.refs || []).filter((_, j) => j !== i);
+        try {
+          const out = await wrApi('/update', { id: p.id, refs: novo });
+          WR.open = out.project;
+          WR.status = '✓ referência removida';
+        } catch (e) { WR.status = '⚠️ ' + e.message; }
+        wrRender();
+      });
+      row.appendChild(x);
+      rList.appendChild(row);
+    });
+    if (!refs.length) rList.appendChild(el('div', 'tiny dim', 'nenhuma referência ainda'));
+    rBox.appendChild(rList);
+    const rAdd = el('div', 'row wrap wr-ref-add');
+    const rUrl = evInput('text', WR.refUrl, 'cola o link (vídeo, artigo, track…)');
+    rUrl.className += ' wr-ref-input';
+    const rLab = evInput('text', WR.refLabel, 'rótulo (opcional)');
+    rUrl.addEventListener('input', () => { WR.refUrl = rUrl.value; });
+    rLab.addEventListener('input', () => { WR.refLabel = rLab.value; });
+    const rBtn = el('button', 'btn-sm', '+ adicionar');
+    const addRef = async () => {
+      const u = (rUrl.value || '').trim();
+      if (!u) return;
+      const novo = (WR.open.refs || []).concat([{ url: u, label: (rLab.value || '').trim() }]);
+      try {
+        const out = await wrApi('/update', { id: p.id, refs: novo });
+        WR.open = out.project;
+        WR.refUrl = ''; WR.refLabel = '';
+        WR.status = '✓ referência adicionada';
+      } catch (e) { WR.status = '⚠️ ' + e.message; }
+      wrRender();
+    };
+    rBtn.addEventListener('click', addRef);
+    rUrl.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addRef(); } });
+    rAdd.appendChild(rUrl); rAdd.appendChild(rLab); rAdd.appendChild(rBtn);
+    rBox.appendChild(rAdd);
+    card.appendChild(rBox);
 
     const grid = el('div', 'wr-grid');
 

@@ -55,7 +55,10 @@ SYSTEM = (
     "- Escreva em português do Brasil, voz ativa, sem clichê de IA (nada de "
     "\"mergulhe\", \"desvende\", \"no mundo de\").\n"
     "- Não invente dado factual (data, local, preço, nome de convidado): se não veio "
-    "da conversa, deixe como [a definir]."
+    "da conversa, deixe como [a definir].\n"
+    "- Referências: as da lista 'Referências (links)' são URLs reais que ela adicionou. "
+    "Quando citar alguma no roteiro, use link markdown [rótulo](url) com a URL exata da lista; "
+    "nunca invente URL nem link de referência que não esteja na lista."
 )
 
 KINDS = ["roteiro de vídeo", "roteiro de set", "post", "carrossel", "newsletter",
@@ -122,6 +125,37 @@ def _model() -> str:
 
 
 # ------------------------------------------------------------------- projetos
+URL_RE = re.compile(r"^https?://", re.I)
+
+
+def _clean_refs(raw) -> list[dict]:
+    """Normaliza referências: aceita "https://…", "www.x.com" ou {url,label}."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    if isinstance(raw, str):
+        raw = [r for r in re.split(r"[\s,]+", raw) if r]
+    for r in raw or []:
+        if isinstance(r, str):
+            url, label = r.strip(), ""
+        elif isinstance(r, dict):
+            url = str(r.get("url") or r.get("href") or "").strip()
+            label = str(r.get("label") or r.get("title") or "").strip()
+        else:
+            continue
+        if not url:
+            continue
+        if not URL_RE.match(url):
+            if re.match(r"^[\w-]+(\.[\w-]+)+(/|$)", url):
+                url = "https://" + url
+            else:
+                continue
+        if url in seen:
+            continue
+        seen.add(url)
+        out.append({"url": url[:1000], "label": label[:200]})
+    return out[:60]
+
+
 def list_all() -> list[dict]:
     out = []
     if not os.path.isdir(WRITER_DIR):
@@ -142,6 +176,7 @@ def list_all() -> list[dict]:
             "kind": p.get("kind", ""), "updated_at": p.get("updated_at", ""),
             "messages": len(p.get("messages") or []),
             "script_chars": len(p.get("script") or ""),
+            "refs_count": len(p.get("refs") or []),
         })
     out.sort(key=lambda p: p.get("updated_at", ""), reverse=True)
     return out
@@ -151,6 +186,7 @@ def get(pid: str) -> dict:
     p = _load(pid)
     p.setdefault("messages", [])
     p.setdefault("script", "")
+    p.setdefault("refs", [])
     return p
 
 
@@ -172,6 +208,7 @@ def create(payload: dict) -> dict:
         "tone": str(payload.get("tone") or "").strip()[:200],
         "audience": str(payload.get("audience") or "").strip()[:200],
         "brief": str(payload.get("brief") or "").strip()[:2000],
+        "refs": _clean_refs(payload.get("refs")),
         "script": "",
         "messages": [],
         "model": _model(),
@@ -187,6 +224,8 @@ def update(pid: str, patch: dict) -> dict:
     for key in ("name", "kind", "tone", "audience", "brief"):
         if key in patch:
             p[key] = str(patch[key] or "").strip()[:2000]
+    if "refs" in patch:
+        p["refs"] = _clean_refs(patch.get("refs"))
     if "script" in patch:
         p["script"] = str(patch["script"] or "")[:60000]
     _save(p)
@@ -280,6 +319,10 @@ def chat(pid: str, text: str) -> dict:
         context.append(f"Tom: {p['tone']}")
     if p.get("brief"):
         context.append(f"Briefing inicial: {p['brief']}")
+    if p.get("refs"):
+        linhas = [f"- {r.get('label') or r['url']}: {r['url']}" if r.get("label") else f"- {r['url']}"
+                  for r in p["refs"]]
+        context.append("Referências (links) que ela adicionou:\n" + "\n".join(linhas))
     context.append("Roteiro atual:\n" + (p.get("script") or "(vazio — comece do zero)"))
 
     msgs = [{"role": "system", "content": SYSTEM + "\n\n" + "\n".join(context)}]
