@@ -999,3 +999,20 @@ input[type="file"]::file-selector-button:hover {
   .tg-mcell { min-height: 64px; }
   .tg-mchips .ta-chip, .tg-mchips .ta-ev { font-size: 9.5px; }
 }
+
+/* roteiros: briefing persistente + referências */
+.wr-brief, .wr-refs { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line, #23262b);
+  border-radius: 12px; background: var(--bg-soft, #0f1114); }
+.wr-brief-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.wr-brief-row { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; font-size: 13px; }
+.wr-brief-k { color: var(--dim, #7d8790); font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; padding-top: 1px; }
+.wr-brief-v { color: var(--ink-soft, #c8d0d8); white-space: pre-wrap; }
+.wr-ref-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 8px; }
+.wr-ref-row { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 8px; border-radius: 8px; background: rgba(255,255,255,.03); }
+.wr-ref-row a { color: #8fd3ff; text-decoration: none; font-size: 13px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.wr-ref-row a:hover { text-decoration: underline; }
+.wr-ref-add { gap: 6px; align-items: center; }
+.wr-ref-input { flex: 1 1 240px; }
+.wr-doc a { color: #8fd3ff; text-decoration: underline; }
