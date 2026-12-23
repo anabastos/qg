@@ -1016,3 +1016,14 @@ input[type="file"]::file-selector-button:hover {
 .wr-ref-add { gap: 6px; align-items: center; }
 .wr-ref-input { flex: 1 1 240px; }
 .wr-doc a { color: #8fd3ff; text-decoration: underline; }
+
+/* Inbox: filtro por conta, leitor de e-mail, conectar conta */
+.chip.acc-on { border-color: var(--neon, #95ff77); color: var(--neon, #95ff77); background: rgba(149,255,119,.08); }
+.mail.clickable { cursor: pointer; }
+.mail.clickable:hover { background: rgba(255,255,255,.035); }
+.modal.mail-read { max-width: 860px; width: min(92vw, 860px); max-height: 88vh; display: flex; flex-direction: column; }
+.mail-read-body { flex: 1 1 auto; min-height: 200px; overflow: auto; border: 1px solid var(--line, #23262b);
+  border-radius: 10px; background: #fff; margin-bottom: 12px; }
+.mail-html { width: 100%; height: 60vh; border: 0; display: block; background: #fff; }
+.mail-plain { margin: 0; padding: 12px 14px; white-space: pre-wrap; font-size: 13px; color: #111; }
+.modal .ev-form { display: grid; gap: 8px; }

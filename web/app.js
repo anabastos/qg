@@ -104,6 +104,7 @@
   let MUS_DJ = 'soundcloud'; // dentro de DJ: soundcloud | midia | eventos
   let CAIXA_VIEW = 'mail';
   let MAIL_ALL = false;
+  let CAIXA_ACC = '';
 
   // ------------------------------------------------------------------ helpers
   const hm = (iso) => (iso ? iso.slice(11, 16) : '');
@@ -2145,6 +2146,122 @@
   }
 
   // -------------------------------------------------------------------- Caixa
+  function mailBackdrop(cls) {
+    const back = el('div', 'modal-back');
+    back.classList.add(cls || '');
+    requestAnimationFrame(() => back.classList.add('on'));
+    back.addEventListener('click', (ev) => { if (ev.target === back) { back.classList.remove('on'); setTimeout(() => back.remove(), 180); } });
+    return back;
+  }
+
+  // -------------------------------------------------- ler e-mail (modal)
+  async function openMail(m) {
+    const back = el('div', 'modal-back');
+    const box = el('div', 'modal mail-read');
+    const head = el('div', 'mail-read-head');
+    head.innerHTML = `<div class="modal-title">${esc(m.subject || '(sem assunto)')}</div>
+      <div class="tiny dim">${esc(m.from || '')} &lt;${esc(m.addr || '')}&gt; · ${esc(m.day || '')} ${esc(m.hm || '')} · ${esc(m.account)}</div>`;
+    box.appendChild(head);
+    const corpo = el('div', 'mail-read-body');
+    corpo.innerHTML = '<div class="empty">abrindo…</div>';
+    box.appendChild(corpo);
+    const actions = el('div', 'modal-actions');
+    const del = el('button', 'chip danger', 'excluir');
+    const close = el('button', 'chip', 'fechar');
+    actions.appendChild(del); actions.appendChild(close);
+    box.appendChild(actions);
+    back.appendChild(box);
+    document.body.appendChild(back);
+    requestAnimationFrame(() => back.classList.add('on'));
+    const fechar = () => { back.classList.remove('on'); setTimeout(() => back.remove(), 200); document.removeEventListener('keydown', onKey); };
+    const onKey = (ev) => { if (ev.key === 'Escape') fechar(); };
+    document.addEventListener('keydown', onKey);
+    close.addEventListener('click', fechar);
+    del.addEventListener('click', async () => {
+      const ok = await askConfirm('Excluir e-mail', 'Manda "' + (m.subject || '') + '" pra lixeira da conta ' + m.account + '.', 'excluir');
+      if (!ok) return;
+      del.disabled = true; del.textContent = 'excluindo…';
+      try {
+        const res = await fetch(API + '/email/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ account: m.account, id: m.id }) });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        if (data.email) STATE.email = data.email;
+        fechar();
+        toast('✓ excluído (' + m.account + ')');
+        render();
+      } catch (e) {
+        del.disabled = false; del.textContent = 'excluir';
+        toast('⚠️ ' + (e.message || e), 'pink');
+      }
+    });
+    try {
+      const res = await fetch(API + '/email/message?account=' + encodeURIComponent(m.account) + '&id=' + encodeURIComponent(m.id));
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      corpo.innerHTML = '';
+      if (data.html) {
+        const fr = document.createElement('iframe');
+        fr.className = 'mail-html';
+        fr.setAttribute('sandbox', '');          // sem scripts
+        fr.srcdoc = data.html;
+        corpo.appendChild(fr);
+      } else {
+        const pre = el('pre', 'mail-plain');
+        pre.textContent = data.text || '(mensagem vazia)';
+        corpo.appendChild(pre);
+      }
+    } catch (e) {
+      corpo.innerHTML = '<div class="banner">⚠️ ' + esc(e.message || String(e)) + '</div>';
+    }
+  }
+
+  // -------------------------------------------------- conectar conta Gmail
+  function openAddAccount() {
+    const back = el('div', 'modal-back');
+    const box = el('div', 'modal');
+    box.innerHTML = `<div class="modal-title">Conectar conta Gmail</div>
+      <div class="modal-body">
+        <div class="tiny dim" style="margin-bottom:10px">Gmail precisa de <b>senha de app</b> (16 letras), não a senha normal —
+        em <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>
+        (precisa ter 2FA ligada).</div></div>`;
+    const f = el('div', 'ev-form');
+    const iEmail = evInput('text', '', 'conta@gmail.com');
+    const iPw = evInput('password', '', 'senha de app (16 letras)');
+    const iNome = evInput('text', '', 'nome (opcional)');
+    f.appendChild(evField('E-mail', iEmail));
+    f.appendChild(evField('Senha de app', iPw));
+    f.appendChild(evField('Nome', iNome));
+    box.appendChild(f);
+    const actions = el('div', 'modal-actions');
+    const cancel = el('button', 'chip', 'cancelar');
+    const ok = el('button', 'chip neon', 'conectar');
+    actions.appendChild(cancel); actions.appendChild(ok);
+    box.appendChild(actions);
+    back.appendChild(box);
+    document.body.appendChild(back);
+    requestAnimationFrame(() => back.classList.add('on'));
+    const fechar = () => { back.classList.remove('on'); setTimeout(() => back.remove(), 200); };
+    cancel.addEventListener('click', fechar);
+    back.addEventListener('click', (ev) => { if (ev.target === back) fechar(); });
+    ok.addEventListener('click', async () => {
+      ok.disabled = true; ok.textContent = 'conectando…';
+      try {
+        const res = await fetch(API + '/email/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: iEmail.value.trim(), password: iPw.value.replace(/\s+/g, ''), name: iNome.value.trim() }) });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        if (data.email) STATE.email = data.email;
+        fechar();
+        toast('✓ conta conectada: ' + iEmail.value.trim());
+        render();
+      } catch (e) {
+        ok.disabled = false; ok.textContent = 'conectar';
+        toast('⚠️ ' + (e.message || e), 'pink');
+      }
+    });
+  }
+
   function renderCaixa(main) {
     const seg = el('div', 'seg');
     seg.innerHTML = `<button class="${CAIXA_VIEW === 'mail' ? 'on' : ''}" data-v="mail">E-mails</button>
@@ -2160,26 +2277,51 @@
     if (CAIXA_VIEW === 'mail') {
       const mail = STATE.email || {};
       const card = el('div', 'card');
-      const accs = (mail.accounts || []).map((a) =>
-        `<span class="chip ${a.priority ? 'neon' : ''}">${esc(a.name)} ${a.ok ? a.count : '—'}${a.unread ? ` · ${a.unread} novos` : ''}</span>`).join(' ');
-      card.innerHTML = `<h2>${mail.total || 0} e-mails · últimas ${mail.hours || 24}h</h2><div class="row wrap" style="margin-bottom:14px">${accs}</div>`;
-      const items = mail.items || [];
+      const contas = mail.accounts || [];
+      const accBtn = (nome, label, count, extra, priority) => {
+        const b = el('button', 'chip' + (priority ? ' neon' : '') + (CAIXA_ACC === nome ? ' acc-on' : ''));
+        b.textContent = label + ' ' + count + (extra || '');
+        b.title = CAIXA_ACC === nome ? 'clique pra mostrar todas' : 'clique pra filtrar por esta conta';
+        b.addEventListener('click', () => {
+          CAIXA_ACC = (CAIXA_ACC === nome) ? '' : nome;
+          MAIL_ALL = false;
+          render();
+        });
+        return b;
+      };
+      const chipsBox = el('div', 'row wrap');
+      chipsBox.style.marginBottom = '14px';
+      contas.forEach((a) => chipsBox.appendChild(accBtn(
+        a.name, esc(a.name), a.ok ? a.count : '—',
+        a.unread ? ` · ${a.unread} novos` : '', !!a.priority)));
+      if (CAIXA_ACC) {
+        const all = el('button', 'chip'); all.textContent = 'todas ×';
+        all.addEventListener('click', () => { CAIXA_ACC = ''; render(); });
+        chipsBox.appendChild(all);
+      }
+      const addBtn = el('button', 'chip neon', '+ conectar conta');
+      addBtn.addEventListener('click', openAddAccount);
+      chipsBox.appendChild(addBtn);
+      card.innerHTML = `<h2>${mail.total || 0} e-mails · últimas ${mail.hours || 24}h` +
+        (CAIXA_ACC ? ` · <span class="dim">${esc(CAIXA_ACC)}</span>` : '') + `</h2>`;
+      card.appendChild(chipsBox);
+      const items = (mail.items || []).filter((m) => !CAIXA_ACC || m.account === CAIXA_ACC);
       const shown = MAIL_ALL ? items : items.slice(0, 18);
       if (!items.length) card.appendChild(el('div', 'empty', 'Nada novo.'));
       for (const m of shown) {
-        const row = el('div', 'mail' + (m.unread ? ' unread' : ' dimmed'));
-        row.innerHTML = `<div class="dot"></div>
-          <div class="body">
-            <div class="row spread"><span class="from">${esc(m.from)}</span><span class="time">${esc(m.hm)}</span></div>
+        const row = el('div', 'mail clickable' + (m.unread ? ' unread' : ' dimmed'));
+        row.appendChild(el('div', 'dot'));
+        const body = el('div', 'body');
+        body.innerHTML = `<div class="row spread"><span class="from">${esc(m.from)}</span><span class="time">${esc(m.hm)}</span></div>
             <div class="subj">${esc(m.subject)}</div>
-            <div class="tiny dim">${esc(m.account)}${m.attach ? ' · 📎' : ''}${m.unread ? ' · não lido' : ''}</div>
-          </div>`;
+            <div class="tiny dim">${esc(m.account)}${m.attach ? ' · 📎' : ''}${m.unread ? ' · não lido' : ''}</div>`;
+        row.appendChild(body);
+        row.addEventListener('click', () => openMail(m));
         card.appendChild(row);
       }
       if (items.length > shown.length) {
         const more = el('button', 'icon-btn', '＋ ' + (items.length - shown.length));
-        more.style.width = 'auto';
-        more.style.marginTop = '10px';
+        more.style.width = 'auto'; more.style.marginTop = '10px';
         more.addEventListener('click', () => { MAIL_ALL = true; render(); });
         card.appendChild(more);
       }
