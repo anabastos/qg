@@ -2711,11 +2711,16 @@
     if (EV.open && EV.open.id === ev.id) { EV.open = ev; evSyncChips(ev); }
   }
 
+  function musicSubOn(key) {
+    if (TAB !== 'musica') return false;
+    if (key === 'tabs') return MUS === 'tabs';
+    return MUS === 'dj' && MUS_DJ === key;
+  }
+
   function evRender() {
-    if (TAB !== 'eventos') return;
-    const main = $('#main');
-    main.innerHTML = '';
-    renderEventos(main);
+    if (!musicSubOn('eventos')) return;
+    FORCE_RENDER = true;
+    render();
   }
 
   function evField(label, node, cls) {
@@ -3235,10 +3240,9 @@
   async function shLoad() { shTake(await shApi('')); }
 
   function shRender() {
-    if (TAB !== 'tabs') return;
-    const main = $('#main');
-    main.innerHTML = '';
-    renderTabs(main);
+    if (!musicSubOn('tabs')) return;
+    FORCE_RENDER = true;
+    render();
   }
 
   function shSelected() {
@@ -3497,7 +3501,7 @@
     const del = el('button', 'btn-x', '×');
     del.title = 'apagar';
     del.addEventListener('click', async () => {
-      if (!window.confirm('Apagar "' + entry.title + '"?')) return;
+      if (!(await askConfirm('Apagar', 'Apagar "' + entry.title + '" da lista?', 'apagar'))) return;
       try {
         const out = await shApi('/delete', { id: entry.id });
         shTake(out);
@@ -4525,18 +4529,16 @@
   }
 
   function mkRender() {
-    if (TAB !== 'midia') return;
-    const main = $('#main');
-    main.innerHTML = '';
-    renderMidiaKit(main);
+    if (!musicSubOn('midia')) return;
+    FORCE_RENDER = true;
+    render();
   }
 
   // O SoundCloud saiu do mídia kit: cada um re-renderiza a própria aba.
   function scRender() {
-    if (TAB !== 'soundcloud') return;
-    const main = $('#main');
-    main.innerHTML = '';
-    renderSoundCloudTab(main);
+    if (!musicSubOn('soundcloud')) return;
+    FORCE_RENDER = true;
+    render();
   }
 
   function renderSoundCloudTab(main) {
