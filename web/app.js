@@ -240,7 +240,6 @@
     if (!FORCE_RENDER) {
       if (TAB === 'roteiros' && WR.mounted && WR.loaded) return;
       if (TAB === 'guardaroupa' && WH.mounted && WH.loaded) return;
-      if (TAB === 'zap' && ZAP.mounted && ZAP.loaded) return;
       if (TAB === 'musica') {
         if (MUS === 'tabs' && SH.mounted && SH.loaded) return;
         if (MUS === 'dj') {
@@ -2156,30 +2155,48 @@
   }
 
   // -------------------------------------------------- ler e-mail (modal)
-  async function openMail(m) {
-    const back = el('div', 'modal-back');
-    const box = el('div', 'modal mail-read');
+  let MAIL_SEL = null;
+
+  function mailMeasure(fr) {
+    // iframe sandbox="allow-same-origin" (sem scripts): dá pra medir a altura e a
+    // página cresce junto -> rola com a barra do navegador, sem scroll interno
+    try {
+      const d = fr.contentDocument;
+      if (!d) return;
+      const h = Math.max(d.documentElement.scrollHeight, d.body ? d.body.scrollHeight : 0);
+      if (h > 80) fr.style.height = (h + 24) + 'px';
+    } catch (e) { /* noop */ }
+  }
+
+  async function openMail(m, rowEl, keepScroll) {
+    MAIL_SEL = { account: m.account, id: m.id };
+    if (rowEl) {
+      document.querySelectorAll('.mail.sel').forEach((r) => r.classList.remove('sel'));
+      rowEl.classList.add('sel');
+    }
+    const pane = document.getElementById('mailPane');
+    if (!pane) return;
+    pane.innerHTML = '';
     const head = el('div', 'mail-read-head');
-    head.innerHTML = `<div class="modal-title">${esc(m.subject || '(sem assunto)')}</div>
-      <div class="tiny dim">${esc(m.from || '')} &lt;${esc(m.addr || '')}&gt; · ${esc(m.day || '')} ${esc(m.hm || '')} · ${esc(m.account)}</div>`;
-    box.appendChild(head);
+    head.innerHTML = `<div class="mail-pane-title">${esc(m.subject || '(sem assunto)')}</div>
+      <div class="tiny dim">${esc(m.from || '')} &lt;${esc(m.addr || '')}&gt; · ${esc(m.day || '')} ${esc(m.hm || '')} · ${esc(m.account_email || m.account)}</div>`;
+    pane.appendChild(head);
+    const actions = el('div', 'row wrap mail-pane-actions');
+    const del = el('button', 'chip danger', 'excluir');
+    const close = el('button', 'chip', 'fechar leitura');
+    actions.appendChild(del); actions.appendChild(close);
+    pane.appendChild(actions);
     const corpo = el('div', 'mail-read-body');
     corpo.innerHTML = '<div class="empty">abrindo…</div>';
-    box.appendChild(corpo);
-    const actions = el('div', 'modal-actions');
-    const del = el('button', 'chip danger', 'excluir');
-    const close = el('button', 'chip', 'fechar');
-    actions.appendChild(del); actions.appendChild(close);
-    box.appendChild(actions);
-    back.appendChild(box);
-    document.body.appendChild(back);
-    requestAnimationFrame(() => back.classList.add('on'));
-    const fechar = () => { back.classList.remove('on'); setTimeout(() => back.remove(), 200); document.removeEventListener('keydown', onKey); };
-    const onKey = (ev) => { if (ev.key === 'Escape') fechar(); };
-    document.addEventListener('keydown', onKey);
-    close.addEventListener('click', fechar);
+    pane.appendChild(corpo);
+    close.addEventListener('click', () => {
+      MAIL_SEL = null;
+      document.querySelectorAll('.mail.sel').forEach((r) => r.classList.remove('sel'));
+      pane.innerHTML = '<div class="empty">escolhe um e-mail na lista →</div>';
+      if (!keepScroll) pane.scrollIntoView({ block: 'nearest' });
+    });
     del.addEventListener('click', async () => {
-      const ok = await askConfirm('Excluir e-mail', 'Manda "' + (m.subject || '') + '" pra lixeira da conta ' + m.account + '.', 'excluir');
+      const ok = await askConfirm('Excluir e-mail', 'Manda "' + (m.subject || '') + '" pra lixeira da conta ' + (m.account_email || m.account) + '.', 'excluir');
       if (!ok) return;
       del.disabled = true; del.textContent = 'excluindo…';
       try {
@@ -2188,7 +2205,7 @@
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
         if (data.email) STATE.email = data.email;
-        fechar();
+        MAIL_SEL = null;
         toast('✓ excluído (' + m.account + ')');
         render();
       } catch (e) {
@@ -2196,6 +2213,7 @@
         toast('⚠️ ' + (e.message || e), 'pink');
       }
     });
+    if (!keepScroll) pane.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     try {
       const res = await fetch(API + '/email/message?account=' + encodeURIComponent(m.account) + '&id=' + encodeURIComponent(m.id));
       const data = await res.json();
@@ -2204,8 +2222,12 @@
       if (data.html) {
         const fr = document.createElement('iframe');
         fr.className = 'mail-html';
-        fr.setAttribute('sandbox', '');          // sem scripts
+        fr.setAttribute('sandbox', 'allow-same-origin');   // sem scripts; só pra medir a altura
         fr.srcdoc = data.html;
+        fr.addEventListener('load', () => {
+          mailMeasure(fr);
+          [300, 900, 1800].forEach((t) => setTimeout(() => mailMeasure(fr), t));
+        });
         corpo.appendChild(fr);
       } else {
         const pre = el('pre', 'mail-plain');
@@ -2271,6 +2293,9 @@
       const b = ev.target.closest('button');
       if (!b) return;
       CAIXA_VIEW = b.dataset.v;
+      ZAP.mounted = false;
+      ZAP.loaded = false;
+      ZAP.loading = false;
       render();
     });
     main.appendChild(seg);
@@ -2286,6 +2311,7 @@
         b.addEventListener('click', () => {
           CAIXA_ACC = (CAIXA_ACC === nome) ? '' : nome;
           MAIL_ALL = false;
+          MAIL_SEL = null;
           render();
         });
         return b;
@@ -2293,7 +2319,7 @@
       const chipsBox = el('div', 'row wrap');
       chipsBox.style.marginBottom = '14px';
       contas.forEach((a) => chipsBox.appendChild(accBtn(
-        a.name, esc(a.name), a.ok ? a.count : '—',
+        a.name, esc(a.email || a.name), a.ok ? a.count : '—',
         a.unread ? ` · ${a.unread} novos` : '', !!a.priority)));
       if (CAIXA_ACC) {
         const all = el('button', 'chip'); all.textContent = 'todas ×';
@@ -2303,21 +2329,23 @@
       const addBtn = el('button', 'chip neon', '+ conectar conta');
       addBtn.addEventListener('click', openAddAccount);
       chipsBox.appendChild(addBtn);
+      const accSel = contas.find((a) => a.name === CAIXA_ACC);
       card.innerHTML = `<h2>${mail.total || 0} e-mails · últimas ${mail.hours || 24}h` +
-        (CAIXA_ACC ? ` · <span class="dim">${esc(CAIXA_ACC)}</span>` : '') + `</h2>`;
+        (CAIXA_ACC ? ` · <span class="dim">${esc((accSel && accSel.email) || CAIXA_ACC)}</span>` : '') + `</h2>`;
       card.appendChild(chipsBox);
       const items = (mail.items || []).filter((m) => !CAIXA_ACC || m.account === CAIXA_ACC);
       const shown = MAIL_ALL ? items : items.slice(0, 18);
       if (!items.length) card.appendChild(el('div', 'empty', 'Nada novo.'));
       for (const m of shown) {
         const row = el('div', 'mail clickable' + (m.unread ? ' unread' : ' dimmed'));
+        if (MAIL_SEL && MAIL_SEL.account === m.account && MAIL_SEL.id === m.id) row.classList.add('sel');
         row.appendChild(el('div', 'dot'));
         const body = el('div', 'body');
         body.innerHTML = `<div class="row spread"><span class="from">${esc(m.from)}</span><span class="time">${esc(m.hm)}</span></div>
             <div class="subj">${esc(m.subject)}</div>
-            <div class="tiny dim">${esc(m.account)}${m.attach ? ' · 📎' : ''}${m.unread ? ' · não lido' : ''}</div>`;
+            <div class="tiny dim">${esc(m.account_email || m.account)}${m.attach ? ' · 📎' : ''}${m.unread ? ' · não lido' : ''}</div>`;
         row.appendChild(body);
-        row.addEventListener('click', () => openMail(m));
+        row.addEventListener('click', () => openMail(m, row));
         card.appendChild(row);
       }
       if (items.length > shown.length) {
@@ -2327,37 +2355,26 @@
         card.appendChild(more);
       }
       if ((mail.errors || []).length) card.appendChild(el('div', 'small', '⚠️ ' + esc(mail.errors.join(' · '))));
-      main.appendChild(card);
+
+      const split = el('div', 'mail-split');
+      const left = el('div', 'mail-listwrap');
+      left.appendChild(card);
+      const pane = el('div', 'mail-pane');
+      pane.id = 'mailPane';
+      pane.innerHTML = '<div class="empty">escolhe um e-mail na lista →</div>';
+      split.appendChild(left);
+      split.appendChild(pane);
+      main.appendChild(split);
+      if (MAIL_SEL) {
+        const m = items.find((x) => x.account === MAIL_SEL.account && x.id === MAIL_SEL.id);
+        if (m) openMail(m, null, true);
+      }
     } else {
-      const wa = STATE.whatsapp || {};
-      if ((wa.pending || []).length) {
-        const p = el('div', 'card');
-        p.innerHTML = '<h2>⏳ No vácuo (esperando você)</h2>';
-        const l = el('div', 'list');
-        for (const c of wa.pending) {
-          l.appendChild(el('div', 'wa', `<div style="flex:1;min-width:0">
-            <div class="row spread"><span class="who">${esc(c.name)}</span><span class="when">${esc(c.hm)} · ${c.waiting_h}h</span></div>
-            <div class="msg">${esc(c.last)}</div></div>`));
-        }
-        p.appendChild(l);
-        main.appendChild(p);
-      }
-      const card = el('div', 'card');
-      card.style.marginTop = '12px';
-      card.innerHTML = `<h2>${wa.total || 0} mensagens · ${wa.chats_total || 0} conversas · ${wa.hours || 24}h</h2>`;
-      const l = el('div', 'list');
-      for (const c of (wa.chats || [])) {
-        l.appendChild(el('div', 'wa', `<div style="flex:1;min-width:0">
-          <div class="row spread">
-            <span class="who">${c.group ? '👥 ' : ''}${esc(c.name)}${c.count > 1 ? ` <span class="dim tiny">(${c.count})</span>` : ''}</span>
-            <span class="when">${esc(c.hm)}</span>
-          </div>
-          <div class="msg">${c.from_me ? '<span class="dim">você:</span> ' : (c.group && c.sender ? esc(c.sender) + ': ' : '')}${esc(c.last)}</div>
-        </div>`));
-      }
-      if (!(wa.chats || []).length) l.appendChild(el('div', 'empty', 'Sem mensagens na janela.'));
-      card.appendChild(l);
-      main.appendChild(card);
+      // WhatsApp: a mesma UI do antigo Zap (busca, filtros, conversa, mídia).
+      // "No vácuo" = destaque nas conversas 1:1 cuja última mensagem é dela(e).
+      const holder = el('div', 'zap-holder');
+      main.appendChild(holder);
+      renderZap(holder);
     }
   }
 
@@ -2487,8 +2504,10 @@
     }
     for (const c of ZAP.chats) {
       const row = el('button', 'zap-row' + (ZAP.open && ZAP.open.id === c.id ? ' on' : ''));
-      const wait = !c.group && c.waiting_h != null && c.waiting_h >= 6
-        ? `<span class="zap-wait" title="última mensagem foi dela(e)">${Math.round(c.waiting_h)}h</span>` : '';
+      const vacuo = !c.group && c.waiting_h != null;
+      const wait = vacuo
+        ? `<span class="zap-wait" title="você deixou no vácuo — última mensagem foi dela(e)">${Math.round(c.waiting_h)}h</span>` : '';
+      row.className += vacuo ? ' vacuo' : '';
       const who = (!c.from_me && c.group && c.sender) ? esc(c.sender.split(' ')[0]) + ': ' : '';
       const ava = c.kind === 'canal' ? '📢' : esc(zapInitials(c.name));
       const ico = c.group ? '👥 ' : (c.kind === 'canal' ? '📢 ' : '');
@@ -5328,7 +5347,8 @@
     if (t !== 'roteiros') { WR.mounted = false; }
     else if (!WR.open) { WR.loaded = false; WR.loading = false; }
     if (t !== 'guardaroupa') { WH.mounted = false; } else { WH.loaded = false; WH.loading = false; }
-    if (t !== 'zap') { ZAP.mounted = false; } else { ZAP.loaded = false; ZAP.loading = false; }
+    if (t === 'caixa' && CAIXA_VIEW === 'wa') { ZAP.loaded = false; ZAP.loading = false; }
+    else { ZAP.mounted = false; ZAP.loaded = false; ZAP.loading = false; }
     if (t === 'musica') {
       if (MUS === 'tabs') { SH.loaded = false; SH.loading = false; return; }
       if (MUS === 'dj') {

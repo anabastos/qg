@@ -641,13 +641,18 @@ def build_email(hours: float = EMAIL_HOURS) -> dict:
         return {"ok": False, "accounts": [], "items": []}
 
     exe = mod.resolve_himalaya()
+    try:
+        emails = mod.account_emails()
+    except Exception:  # noqa: BLE001
+        emails = {}
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     accounts, all_items, errs = [], [], []
     for account in mod.enabled_accounts():
         envelopes, err = mod.fetch(exe, account)
         if err:
             errs.append(err)
-            accounts.append({"name": account, "ok": False, "count": 0, "unread": 0})
+            accounts.append({"name": account, "email": emails.get(account, account),
+                             "ok": False, "count": 0, "unread": 0})
             continue
         rows = []
         for env in envelopes:
@@ -667,6 +672,7 @@ def build_email(hours: float = EMAIL_HOURS) -> dict:
             subj = (env.get("subject") or "(sem assunto)").replace("\n", " ").strip()
             item = {
                 "account": account,
+                "account_email": emails.get(account, account),
                 "id": str(env.get("id")),
                 "from": frm.get("name") or frm.get("email") or "?",
                 "addr": frm.get("email") or "",
@@ -681,7 +687,8 @@ def build_email(hours: float = EMAIL_HOURS) -> dict:
         rows.sort(key=lambda r: r["time"], reverse=True)
         all_items.extend(rows)
         known = [r for r in rows if r["unread"] is not None]
-        accounts.append({"name": account, "ok": True, "count": len(rows),
+        accounts.append({"name": account, "email": emails.get(account, account),
+                         "ok": True, "count": len(rows),
                          "unread": sum(1 for r in known if r["unread"]) if known else None,
                          "priority": account == "portellolabs"})
     order = {"portellolabs": 0, "gmail": 1, "hotmail": 2}
