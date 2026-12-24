@@ -210,6 +210,7 @@
       wantTab = 'musica';
     }
     if (wantTab === 'posts') wantTab = null;   // aba Posts DJ não existe mais
+    if (wantTab === 'zap') wantTab = null;     // aba Zap removida (pedido dela)
     if (wantTab) {
       TAB = wantTab;
       document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === wantTab));
