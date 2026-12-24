@@ -1016,3 +1016,33 @@ input[type="file"]::file-selector-button:hover {
 .wr-ref-add { gap: 6px; align-items: center; }
 .wr-ref-input { flex: 1 1 240px; }
 .wr-doc a { color: #8fd3ff; text-decoration: underline; }
+
+/* Inbox: filtro por conta, leitor de e-mail, conectar conta */
+.chip.acc-on { border-color: var(--neon, #95ff77); color: var(--neon, #95ff77); background: rgba(149,255,119,.08); }
+.mail.clickable { cursor: pointer; }
+.mail.clickable:hover { background: rgba(255,255,255,.035); }
+.modal.mail-read { max-width: 860px; width: min(92vw, 860px); max-height: 88vh; display: flex; flex-direction: column; }
+.mail-read-body { flex: 1 1 auto; min-height: 200px; overflow: auto; border: 1px solid var(--line, #23262b);
+  border-radius: 10px; background: #fff; margin-bottom: 12px; }
+.mail-html { width: 100%; height: 60vh; border: 0; display: block; background: #fff; }
+.mail-plain { margin: 0; padding: 12px 14px; white-space: pre-wrap; font-size: 13px; color: #111; }
+.modal .ev-form { display: grid; gap: 8px; }
+
+
+/* Inbox: leitura no painel da direita (sem popup), rolando com a página */
+.mail-split { display: grid; grid-template-columns: minmax(300px, 390px) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 900px) { .mail-split { grid-template-columns: 1fr; } }
+.mail-listwrap { min-width: 0; }
+.mail-pane { background: var(--card, #14171b); border: 1px solid var(--line, #23262b); border-radius: 14px;
+  padding: 14px 16px; min-width: 0; }
+.mail-pane-title { font-weight: 600; font-size: 15px; margin-bottom: 4px; color: var(--ink, #e8eef4); }
+.mail-pane-actions { margin: 10px 0 12px; }
+.mail-pane .mail-read-body { border: 1px solid var(--line, #23262b); border-radius: 10px; background: #fff;
+  overflow: visible; min-height: 120px; }
+.mail-pane .mail-html { width: 100%; border: 0; display: block; background: #fff; height: 520px; }
+.mail-pane .mail-plain { margin: 0; padding: 12px 14px; white-space: pre-wrap; font-size: 13px; color: #111; }
+.mail.sel { background: rgba(149, 255, 119, .09); box-shadow: inset 2px 0 0 var(--neon, #95ff77); }
+
+/* Inbox → WhatsApp (antigo Zap): destaque nas DMs que ficaram no vácuo */
+.zap-row.vacuo { box-shadow: inset 3px 0 0 var(--neon, #95ff77); background: rgba(149, 255, 119, .07); }
+.zap-row.vacuo .zap-wait { color: var(--neon, #95ff77); }
