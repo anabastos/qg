@@ -1,6 +1,6 @@
 /* QG — front-end (vanilla, sem build). Todo dado vem de /qg/api/state. */
 (() => {
-  const BASE = document.querySelector('script[src$="app.js"]').src.replace(/\/static\/app\.js.*$/, '');
+  const BASE = document.querySelector('script[src*="app.js"]').src.replace(/\/static\/app\.js.*$/, '');
   const API = BASE + '/api';
 
   // ---- autenticação por token (localStorage), sem depender de cookie nas APIs
@@ -2156,6 +2156,114 @@
 
   // -------------------------------------------------- ler e-mail (modal)
   let MAIL_SEL = null;
+  let MAIL_Q = '';             // última busca executada (INBOX inteiro)
+  let MAIL_RES = null;         // {query, items, total, errors} da busca
+  let MAIL_BUSY = false;
+  const MAIL_PICK = new Set(); // 'conta:id' marcados pra excluir em lote
+  const mailKey = (m) => String(m.account) + ':' + String(m.id);
+  const mailState = () => (STATE && STATE.email) || { accounts: [], items: [], total: 0 };
+  function mailFind(account, id) {
+    const k = account + ':' + id;
+    const lista = (mailState().items || []).concat((MAIL_RES && MAIL_RES.items) || []);
+    return lista.find((x) => mailKey(x) === k) || {
+      account, id, subject: '',
+      account_email: ((mailState().accounts || []).find((a) => a.name === account) || {}).email || account,
+    };
+  }
+
+  // exclui 1 ou N e-mails: some da tela na hora (otimista) e, se o servidor falhar, volta.
+  async function mailDelete(list) {
+    list = (list || []).filter(Boolean);
+    if (!list.length) return false;
+    const n = list.length;
+    const contas = [...new Set(list.map((m) => m.account_email || m.account))].join(', ');
+    const msg = n === 1
+      ? 'Manda "' + (list[0].subject || '') + '" pra lixeira da conta ' + contas + '.'
+      : 'Manda ' + n + ' e-mails pra lixeira (' + contas + ').';
+    const ok = await askConfirm(n === 1 ? 'Excluir e-mail' : 'Excluir ' + n + ' e-mails', msg, 'excluir');
+    if (!ok) return false;
+    const keys = new Set(list.map(mailKey));
+    const mail = mailState();
+    const bakItems = mail.items || [];
+    const bakTotal = mail.total;
+    const bakRes = MAIL_RES;
+    mail.items = bakItems.filter((m) => !keys.has(mailKey(m)));
+    if (typeof bakTotal === 'number') mail.total = Math.max(0, bakTotal - list.length);
+    if (MAIL_RES) {
+      MAIL_RES = Object.assign({}, MAIL_RES, {
+        items: (MAIL_RES.items || []).filter((m) => !keys.has(mailKey(m))),
+        total: Math.max(0, (MAIL_RES.total || 0) - list.length),
+      });
+    }
+    list.forEach((m) => MAIL_PICK.delete(mailKey(m)));
+    if (MAIL_SEL && keys.has(MAIL_SEL.account + ':' + MAIL_SEL.id)) MAIL_SEL = null;
+    render();
+    toast('excluindo ' + (n === 1 ? 'e-mail…' : n + ' e-mails…'));
+    try {
+      const res = await fetch(API + '/email/delete_batch', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: list.map((m) => ({ account: m.account, id: m.id })) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      if (data.email && data.email.ok) STATE.email = data.email;
+      const saiu = new Set((data.deleted || []).map((d) => d.account + ':' + d.id));
+      if (MAIL_RES) {
+        MAIL_RES = Object.assign({}, MAIL_RES, {
+          items: (MAIL_RES.items || []).filter((m) => !saiu.has(mailKey(m))),
+          total: Math.max(0, (MAIL_RES.total || 0) - saiu.size),
+        });
+      }
+      render();
+      const errs = data.errors || [];
+      toast('✓ ' + (n === 1 ? 'excluído' : saiu.size + ' excluídos') +
+        (errs.length ? ' · ' + errs.length + ' falharam' : ''), errs.length ? 'pink' : '');
+      if (errs.length) toast('⚠️ ' + errs[0], 'pink');
+      return true;
+    } catch (e) {
+      mail.items = bakItems;
+      mail.total = bakTotal;
+      MAIL_RES = bakRes;
+      render();
+      toast('⚠️ ' + (e.message || e), 'pink');
+      return false;
+    }
+  }
+
+  // Backspace / Delete com um e-mail aberto = excluir (só teclado): abre a
+  // confirmação (o botão "excluir" já vem focado) e Enter confirma, Esc cancela.
+  // O mesmo handler é pendurado no documento do iframe (o foco fica lá dentro
+  // quando ela clica num link do e-mail).
+  function mailDeleteHotkey(ev) {
+    if (!ev || (ev.key !== 'Backspace' && ev.key !== 'Delete')) return;
+    if (TAB !== 'caixa' || CAIXA_VIEW !== 'mail' || !MAIL_SEL) return;
+    const alvo = ev.target;
+    if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA' || alvo.isContentEditable)) return;
+    if (document.querySelector('.modal-back')) return;
+    ev.preventDefault();
+    mailDelete([mailFind(MAIL_SEL.account, MAIL_SEL.id)]);
+  }
+
+  function mailSyncBar() {
+    const bar = document.getElementById('mailBar');
+    const list = document.getElementById('mailList');
+    if (!bar || !list) return;
+    const rows = [...list.querySelectorAll('.mail')];
+    const total = rows.length;
+    const picked = rows.filter((r) => MAIL_PICK.has(r.dataset.k)).length;
+    bar.style.display = total ? '' : 'none';
+    bar.querySelector('.mail-cnt').textContent = picked
+      ? picked + ' de ' + total + ' marcado' + (picked === 1 ? '' : 's')
+      : total + ' e-mail' + (total === 1 ? '' : 's');
+    const all = bar.querySelector('.mail-all input');
+    all.disabled = !total;
+    all.checked = total > 0 && picked === total;
+    all.indeterminate = picked > 0 && picked < total;
+    const del = bar.querySelector('.mail-del');
+    del.disabled = !picked;
+    del.textContent = picked ? 'excluir ' + picked : 'excluir marcados';
+    bar.querySelector('.mail-clear').style.display = picked ? '' : 'none';
+  }
 
   function mailMeasure(fr) {
     // iframe sandbox="allow-same-origin" (sem scripts): dá pra medir a altura e a
@@ -2168,29 +2276,31 @@
     } catch (e) { /* noop */ }
   }
 
-  // Links do e-mail abrem em OUTRA ABA. Sem isso o clique navegava o próprio
-  // iframe até o site, que quase sempre manda X-Frame-Options/frame-ancestors
-  // -> o Chrome troca a página por "Este conteúdo está bloqueado. Entre em
-  // contato com o proprietário do site…". O window.open é chamado no documento
-  // de cima (o iframe é sandbox sem allow-popups, então target=_blank lá dentro
-  // também não funciona).
+  // Links do e-mail abrem em OUTRA ABA. O iframe é sandbox sem scripts; com
+  // `allow-popups` (+ escape do sandbox na aba nova) o clique num <a target=_blank>
+  // abre a aba no navegador de qualquer engine — sem JS interceptando o clique.
+  // Antes tentávamos `window.open` num listener do documento de cima, o que falha
+  // em alguns navegadores (popup bloqueado) e deixava o clique navegar o próprio
+  // iframe até o site -> "Este conteúdo está bloqueado" (X-Frame-Options).
   function mailLinks(fr) {
     let d;
     try { d = fr.contentDocument; } catch (e) { return; }
     if (!d || d.__qgLinks) return;
     d.__qgLinks = true;
-    const go = (ev) => {
-      const alvo = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
-      if (!alvo) return;
-      const bruto = (alvo.getAttribute('href') || '').trim();
-      if (!bruto || bruto.startsWith('#') || /^javascript:/i.test(bruto)) return;
-      const url = alvo.href || bruto;   // resolve relativo contra a base do doc
-      ev.preventDefault();
-      ev.stopPropagation();
-      window.open(url, '_blank', 'noopener');
-    };
-    d.addEventListener('click', go, true);
-    d.addEventListener('auxclick', go, true);   // botão do meio / ctrl+clique
+    try {
+      d.querySelectorAll('a[href]').forEach((a) => {
+        const bruto = (a.getAttribute('href') || '').trim();
+        if (!bruto || bruto.startsWith('#') || /^javascript:/i.test(bruto)) return;
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer');
+      });
+      if (!d.querySelector('base') && d.head) {
+        const base = d.createElement('base');
+        base.setAttribute('target', '_blank');
+        d.head.appendChild(base);
+      }
+      d.addEventListener('keydown', mailDeleteHotkey, true);
+    } catch (e) { /* noop */ }
   }
 
   function mailPlainHtml(texto) {
@@ -2228,22 +2338,9 @@
       if (!keepScroll) pane.scrollIntoView({ block: 'nearest' });
     });
     del.addEventListener('click', async () => {
-      const ok = await askConfirm('Excluir e-mail', 'Manda "' + (m.subject || '') + '" pra lixeira da conta ' + (m.account_email || m.account) + '.', 'excluir');
-      if (!ok) return;
       del.disabled = true; del.textContent = 'excluindo…';
-      try {
-        const res = await fetch(API + '/email/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ account: m.account, id: m.id }) });
-        const data = await res.json();
-        if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
-        if (data.email) STATE.email = data.email;
-        MAIL_SEL = null;
-        toast('✓ excluído (' + m.account + ')');
-        render();
-      } catch (e) {
-        del.disabled = false; del.textContent = 'excluir';
-        toast('⚠️ ' + (e.message || e), 'pink');
-      }
+      const feito = await mailDelete([m]);
+      if (!feito) { del.disabled = false; del.textContent = 'excluir'; }
     });
     if (!keepScroll) pane.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     try {
@@ -2254,7 +2351,7 @@
       if (data.html) {
         const fr = document.createElement('iframe');
         fr.className = 'mail-html';
-        fr.setAttribute('sandbox', 'allow-same-origin');   // sem scripts; só pra medir a altura
+        fr.setAttribute('sandbox', 'allow-same-origin allow-popups allow-popups-to-escape-sandbox');   // sem scripts; só pra medir a altura
         fr.srcdoc = data.html;
         fr.addEventListener('load', () => {
           mailLinks(fr);
@@ -2345,6 +2442,7 @@
           CAIXA_ACC = (CAIXA_ACC === nome) ? '' : nome;
           MAIL_ALL = false;
           MAIL_SEL = null;
+          MAIL_Q = ''; MAIL_RES = null; MAIL_PICK.clear();
           render();
         });
         return b;
@@ -2356,38 +2454,150 @@
         a.unread ? ` · ${a.unread} novos` : '', !!a.priority)));
       if (CAIXA_ACC) {
         const all = el('button', 'chip'); all.textContent = 'todas ×';
-        all.addEventListener('click', () => { CAIXA_ACC = ''; render(); });
+        all.addEventListener('click', () => {
+          CAIXA_ACC = ''; MAIL_Q = ''; MAIL_RES = null; MAIL_PICK.clear(); render();
+        });
         chipsBox.appendChild(all);
       }
       const addBtn = el('button', 'chip neon', '+ conectar conta');
       addBtn.addEventListener('click', openAddAccount);
       chipsBox.appendChild(addBtn);
       const accSel = contas.find((a) => a.name === CAIXA_ACC);
-      card.innerHTML = `<h2>${mail.total || 0} e-mails · últimas ${mail.hours || 24}h` +
+
+      // ---- busca por palavra-chave no INBOX inteiro (assunto, corpo, remetente)
+      const busca = el('div', 'mail-search');
+      const inQ = el('input', 'mail-q');
+      inQ.type = 'search';
+      inQ.placeholder = 'buscar em todos os e-mails (palavra-chave)…';
+      inQ.value = MAIL_Q;
+      const bGo = el('button', 'chip neon', 'buscar');
+      const bClr = el('button', 'chip', 'limpar busca');
+      if (!MAIL_Q && !MAIL_RES) bClr.style.display = 'none';
+      const doBusca = async () => {
+        const q = inQ.value.trim();
+        if (q.length < 2) { toast('digita pelo menos 2 letras', 'pink'); inQ.focus(); return; }
+        MAIL_Q = q; MAIL_RES = null; MAIL_BUSY = true; MAIL_SEL = null; MAIL_PICK.clear();
+        render();
+        try {
+          const res = await fetch(API + '/email/search?q=' + encodeURIComponent(q) +
+            (CAIXA_ACC ? '&account=' + encodeURIComponent(CAIXA_ACC) : ''));
+          const data = await res.json().catch(() => ({ ok: false, error: 'resposta inválida' }));
+          if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+          MAIL_RES = data;
+        } catch (e) {
+          MAIL_RES = { ok: false, query: q, items: [], total: 0, errors: [String((e && e.message) || e)] };
+        }
+        MAIL_BUSY = false;
+        render();
+      };
+      bGo.addEventListener('click', doBusca);
+      inQ.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); doBusca(); }
+      });
+      bClr.addEventListener('click', () => {
+        MAIL_Q = ''; MAIL_RES = null; MAIL_BUSY = false; MAIL_PICK.clear(); render();
+      });
+      busca.appendChild(inQ); busca.appendChild(bGo); busca.appendChild(bClr);
+
+      card.innerHTML = `<h2>${MAIL_BUSY ? 'buscando no INBOX…'
+        : MAIL_RES
+          ? `${(MAIL_RES.items || []).length} resultado${(MAIL_RES.items || []).length === 1 ? '' : 's'} para “${esc(MAIL_RES.query || MAIL_Q)}”`
+            + ((MAIL_RES.total || 0) > (MAIL_RES.items || []).length
+              ? ` · mostrando ${(MAIL_RES.items || []).length} de ${MAIL_RES.total}` : '')
+          : `${mail.total || 0} e-mails · últimas ${mail.hours || 24}h`}` +
         (CAIXA_ACC ? ` · <span class="dim">${esc((accSel && accSel.email) || CAIXA_ACC)}</span>` : '') + `</h2>`;
       card.appendChild(chipsBox);
-      const items = (mail.items || []).filter((m) => !CAIXA_ACC || m.account === CAIXA_ACC);
-      const shown = MAIL_ALL ? items : items.slice(0, 18);
-      if (!items.length) card.appendChild(el('div', 'empty', 'Nada novo.'));
+      card.appendChild(busca);
+
+      let items, shown;
+      if (MAIL_BUSY) {
+        items = []; shown = [];
+      } else if (MAIL_RES) {
+        items = MAIL_RES.items || [];
+        shown = items;
+      } else {
+        items = (mail.items || []).filter((m) => !CAIXA_ACC || m.account === CAIXA_ACC);
+        shown = MAIL_ALL ? items : items.slice(0, 18);
+      }
+      const bar = el('div', 'mail-bar');
+      bar.id = 'mailBar';
+      bar.innerHTML = `<label class="mail-all"><input type="checkbox"><span> todos</span></label>
+        <span class="tiny dim mail-cnt"></span>
+        <button class="chip danger mail-del" disabled>excluir marcados</button>
+        <button class="chip mail-clear" style="display:none">limpar</button>`;
+      const listBox = el('div', 'mail-list');
+      listBox.id = 'mailList';
+      if (MAIL_BUSY) {
+        listBox.appendChild(el('div', 'empty', 'buscando…'));
+      } else if (!items.length) {
+        listBox.appendChild(el('div', 'empty', MAIL_RES
+          ? 'Nada com “' + esc(MAIL_RES.query || MAIL_Q) + '”.'
+          : 'Nada novo.'));
+      }
       for (const m of shown) {
+        const k = mailKey(m);
         const row = el('div', 'mail clickable' + (m.unread ? ' unread' : ' dimmed'));
+        row.dataset.k = k;
         if (MAIL_SEL && MAIL_SEL.account === m.account && MAIL_SEL.id === m.id) row.classList.add('sel');
+        if (MAIL_PICK.has(k)) row.classList.add('picked');
+        const pick = el('label', 'mail-pick');
+        pick.title = 'marcar pra excluir';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = MAIL_PICK.has(k);
+        pick.appendChild(cb);
+        pick.addEventListener('click', (ev) => ev.stopPropagation());
+        cb.addEventListener('change', () => {
+          if (cb.checked) MAIL_PICK.add(k); else MAIL_PICK.delete(k);
+          row.classList.toggle('picked', cb.checked);
+          mailSyncBar();
+        });
+        row.appendChild(pick);
         row.appendChild(el('div', 'dot'));
+        const quando = MAIL_RES ? (esc(m.day || '') + ' ' + esc(m.hm || '')) : esc(m.hm || '');
         const body = el('div', 'body');
-        body.innerHTML = `<div class="row spread"><span class="from">${esc(m.from)}</span><span class="time">${esc(m.hm)}</span></div>
+        body.innerHTML = `<div class="row spread"><span class="from">${esc(m.from)}</span><span class="time">${quando}</span></div>
             <div class="subj">${esc(m.subject)}</div>
             <div class="tiny dim">${esc(m.account_email || m.account)}${m.attach ? ' · 📎' : ''}${m.unread ? ' · não lido' : ''}</div>`;
         row.appendChild(body);
         row.addEventListener('click', () => openMail(m, row));
-        card.appendChild(row);
+        listBox.appendChild(row);
       }
-      if (items.length > shown.length) {
+      if (!MAIL_RES && items.length > shown.length) {
         const more = el('button', 'icon-btn', '＋ ' + (items.length - shown.length));
         more.style.width = 'auto'; more.style.marginTop = '10px';
         more.addEventListener('click', () => { MAIL_ALL = true; render(); });
-        card.appendChild(more);
+        listBox.appendChild(more);
       }
+      card.appendChild(bar);
+      card.appendChild(listBox);
+      bar.querySelector('.mail-all input').addEventListener('change', (ev) => {
+        const on = ev.target.checked;
+        listBox.querySelectorAll('.mail').forEach((row) => {
+          const cb = row.querySelector('.mail-pick input');
+          if (on) MAIL_PICK.add(row.dataset.k); else MAIL_PICK.delete(row.dataset.k);
+          if (cb) cb.checked = on;
+          row.classList.toggle('picked', on);
+        });
+        mailSyncBar();
+      });
+      bar.querySelector('.mail-clear').addEventListener('click', () => {
+        MAIL_PICK.clear();
+        listBox.querySelectorAll('.mail').forEach((row) => {
+          row.classList.remove('picked');
+          const cb = row.querySelector('.mail-pick input');
+          if (cb) cb.checked = false;
+        });
+        mailSyncBar();
+      });
+      bar.querySelector('.mail-del').addEventListener('click', () => {
+        mailDelete(shown.filter((m) => MAIL_PICK.has(mailKey(m))));
+      });
+      mailSyncBar();
       if ((mail.errors || []).length) card.appendChild(el('div', 'small', '⚠️ ' + esc(mail.errors.join(' · '))));
+      if (MAIL_RES && (MAIL_RES.errors || []).length) {
+        card.appendChild(el('div', 'small', '⚠️ ' + esc(MAIL_RES.errors.join(' · '))));
+      }
 
       const split = el('div', 'mail-split');
       const left = el('div', 'mail-listwrap');
@@ -2398,6 +2608,7 @@
       split.appendChild(left);
       split.appendChild(pane);
       main.appendChild(split);
+      mailSyncBar();
       if (MAIL_SEL) {
         const m = items.find((x) => x.account === MAIL_SEL.account && x.id === MAIL_SEL.id);
         if (m) openMail(m, null, true);
@@ -5446,6 +5657,9 @@
     await fetch(BASE + '/logout', { method: 'POST' });
     location.href = BASE + '/login';
   });
+
+  // Backspace / Delete com um e-mail aberto = excluir (só teclado).
+  document.addEventListener('keydown', mailDeleteHotkey, true);
 
   boot();
   setInterval(async () => {

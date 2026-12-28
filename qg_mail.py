@@ -156,6 +156,104 @@ def _date(val) -> str:
         return val[:100]
 
 
+def _account_emails() -> dict:
+    """{nome_da_conta: email} lido do config.toml do himalaya."""
+    try:
+        texto = open(CONFIG_PATH, encoding="utf-8").read()
+    except OSError:
+        return {}
+    out = {}
+    for m in re.finditer(r"^\[accounts\.([A-Za-z0-9_-]+)\]\s*$([\s\S]*?)(?=^\[accounts\.|\Z)",
+                         texto, re.M):
+        e = re.search(r'^email\s*=\s*"([^"]+)"', m.group(2), re.M)
+        if e:
+            out[m.group(1)] = e.group(1)
+    return out
+
+
+def _env_item(account: str, account_email: str, env: dict) -> dict | None:
+    """Envelope do himalaya -> mesmo shape de item do collector.build_email."""
+    try:
+        dt = datetime.fromisoformat(str(env.get("date") or "").replace("Z", "+00:00"))
+        dt = dt.astimezone(timezone.utc)
+    except (ValueError, TypeError):
+        return None
+    frm = (env.get("from") or [{}])[0] if isinstance(env.get("from"), list) else {}
+    flags = env.get("flags") or []
+    nomes: set[str] = set()
+    for f in flags:
+        if isinstance(f, dict):
+            for chave in ("name", "raw", "iana"):
+                if f.get(chave):
+                    nomes.add(str(f[chave]).lower().lstrip("\\"))
+        else:
+            nomes.add(str(f).lower().lstrip("\\"))
+    nomes.discard("")
+    unread = None if not nomes else not bool({"seen", "read"} & nomes)
+    subj = (env.get("subject") or "(sem assunto)").replace("\n", " ").strip()
+    return {
+        "account": account,
+        "account_email": account_email,
+        "id": str(env.get("id")),
+        "from": frm.get("name") or frm.get("email") or "?",
+        "addr": frm.get("email") or "",
+        "subject": subj[:160],
+        "time": dt.astimezone(BRT).isoformat(timespec="minutes"),
+        "hm": dt.astimezone(BRT).strftime("%H:%M"),
+        "day": dt.astimezone(BRT).strftime("%d/%m"),
+        "unread": unread,
+        "attach": bool(env.get("has-attachment")),
+    }
+
+
+def _clean_query(q: str) -> str:
+    """Limpa a palavra-chave pro DSL do himalaya (sem aspas/contrabarra)."""
+    q = re.sub(r"\s+", " ", (q or "").strip())
+    q = q.replace('"', " ").replace("\\", " ")
+    return re.sub(r"\s+", " ", q).strip()[:80]
+
+
+def search(query: str, account: str = "", limit: int = 40) -> dict:
+    """Busca palavra-chave no INBOX inteiro (assunto, corpo e remetente)."""
+    q = _clean_query(query)
+    if len(q) < 2:
+        raise ValueError("digite pelo menos 2 letras")
+    contas = accounts()
+    if account:
+        if account not in contas:
+            raise ValueError("conta desconhecida")
+        alvos = [account]
+    else:
+        alvos = contas
+    emails = _account_emails()
+    filtro = f'subject "{q}" or body "{q}" or from "{q}"'
+    itens, erros = [], []
+    for acc in alvos:
+        try:
+            out, err, rc = _run(
+                ["-a", acc, "envelope", "search", "--json", "-s", str(max(5, min(limit, 60))),
+                 filtro], timeout=90)
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"{acc}: {exc}")
+            continue
+        if rc != 0:
+            linhas = (err or "").strip().splitlines()
+            erros.append(f"{acc}: {linhas[-1] if linhas else 'himalaya falhou'}")
+            continue
+        try:
+            envelopes = json.loads(out or "{}").get("envelopes", [])
+        except ValueError:
+            erros.append(f"{acc}: resposta inválida do himalaya")
+            continue
+        for env in envelopes:
+            item = _env_item(acc, emails.get(acc, acc), env)
+            if item:
+                itens.append(item)
+    itens.sort(key=lambda i: i["time"], reverse=True)
+    return {"ok": True, "query": q, "items": itens[:limit], "total": len(itens),
+            "accounts": alvos, "errors": erros}
+
+
 def delete(account: str, mid: str) -> dict:
     """Manda a mensagem pra lixeira (himalaya message delete)."""
     account, mid = _check(account, mid)
@@ -163,6 +261,41 @@ def delete(account: str, mid: str) -> dict:
     if rc != 0:
         raise RuntimeError((err or "").strip().splitlines()[-1] if err else "himalaya falhou")
     return {"ok": True, "account": account, "id": mid}
+
+
+def delete_many(items: list) -> dict:
+    """Manda vários e-mails pra lixeira, agrupados por conta (uma chamada por conta).
+
+    Se o lote de uma conta falhar (um id ruim derruba tudo no himalaya), refaz um a um.
+    """
+    if not isinstance(items, list) or not items:
+        raise ValueError("nada pra excluir")
+    grupos: dict[str, list[str]] = {}
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        acc, mid = _check(str(it.get("account") or ""), str(it.get("id") or ""))
+        grupos.setdefault(acc, []).append(mid)
+    if not grupos:
+        raise ValueError("nenhum e-mail válido na seleção")
+    feitos: list[dict] = []
+    erros: list[str] = []
+    for acc, ids in grupos.items():
+        unicos = list(dict.fromkeys(ids))
+        _out, err, rc = _run(["-a", acc, "message", "delete", *unicos], timeout=180)
+        if rc == 0:
+            feitos += [{"account": acc, "id": i} for i in unicos]
+            continue
+        for i in unicos:
+            _o, e2, r2 = _run(["-a", acc, "message", "delete", i], timeout=90)
+            if r2 == 0:
+                feitos.append({"account": acc, "id": i})
+            else:
+                linhas = (e2 or "").strip().splitlines()
+                erros.append(f"{acc}/{i}: {linhas[-1] if linhas else 'himalaya falhou'}")
+    if not feitos:
+        raise RuntimeError(erros[0] if erros else "não consegui excluir")
+    return {"ok": True, "deleted": feitos, "errors": erros}
 
 
 def _slug(texto: str) -> str:

@@ -159,10 +159,17 @@ inteiro a cada mensagem (DeepSeek), com copiar/baixar `.md`.
 
 ### Inbox — e-mails e WhatsApp
 As 3 contas de e-mail das últimas 24 h e o WhatsApp (no vácuo + conversas esperando
-resposta). O e-mail abre no painel da direita; **link clicado dentro do e-mail abre em
-nova aba** (o HTML vai num iframe sandbox — sem o desvio o clique navegava o próprio
-iframe e o site, que recusa ser emoldurado, trocava a página por “Este conteúdo está
-bloqueado”). Em texto puro a URL também vira link clicável.
+resposta). O e-mail abre no painel da direita.
+
+- **Busca**: campo `buscar em todos os e-mails (palavra-chave)…` procura no INBOX inteiro
+  (assunto, corpo e remetente; `GET /api/email/search?q=&account=`) e mostra os resultados
+  com data — respeita o filtro de conta ligado.
+- **Excluir**: checkbox em cada linha + barra `todos` / `excluir N` (`POST /api/email/delete_batch`).
+  A linha some da lista na hora (otimista) e volta se o servidor recusar.
+- **Teclado**: com um e-mail aberto, `Backspace`/`Delete` abre a confirmação (botão “excluir”
+  já focado) → `Enter` confirma, `Esc` cancela.
+- **Link**: abre em nova aba (`allow-popups` no sandbox + `target="_blank"` nos `<a>` e
+  `<base target="_blank">`). Em texto puro a URL também vira link clicável.
 
 ![Aba Caixa](docs/screenshots/caixa.webp)
 
