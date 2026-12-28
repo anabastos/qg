@@ -159,7 +159,10 @@ inteiro a cada mensagem (DeepSeek), com copiar/baixar `.md`.
 
 ### Inbox — e-mails e WhatsApp
 As 3 contas de e-mail das últimas 24 h e o WhatsApp (no vácuo + conversas esperando
-resposta).
+resposta). O e-mail abre no painel da direita; **link clicado dentro do e-mail abre em
+nova aba** (o HTML vai num iframe sandbox — sem o desvio o clique navegava o próprio
+iframe e o site, que recusa ser emoldurado, trocava a página por “Este conteúdo está
+bloqueado”). Em texto puro a URL também vira link clicável.
 
 ![Aba Caixa](docs/screenshots/caixa.webp)
 

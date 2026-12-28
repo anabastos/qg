@@ -2168,6 +2168,38 @@
     } catch (e) { /* noop */ }
   }
 
+  // Links do e-mail abrem em OUTRA ABA. Sem isso o clique navegava o próprio
+  // iframe até o site, que quase sempre manda X-Frame-Options/frame-ancestors
+  // -> o Chrome troca a página por "Este conteúdo está bloqueado. Entre em
+  // contato com o proprietário do site…". O window.open é chamado no documento
+  // de cima (o iframe é sandbox sem allow-popups, então target=_blank lá dentro
+  // também não funciona).
+  function mailLinks(fr) {
+    let d;
+    try { d = fr.contentDocument; } catch (e) { return; }
+    if (!d || d.__qgLinks) return;
+    d.__qgLinks = true;
+    const go = (ev) => {
+      const alvo = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+      if (!alvo) return;
+      const bruto = (alvo.getAttribute('href') || '').trim();
+      if (!bruto || bruto.startsWith('#') || /^javascript:/i.test(bruto)) return;
+      const url = alvo.href || bruto;   // resolve relativo contra a base do doc
+      ev.preventDefault();
+      ev.stopPropagation();
+      window.open(url, '_blank', 'noopener');
+    };
+    d.addEventListener('click', go, true);
+    d.addEventListener('auxclick', go, true);   // botão do meio / ctrl+clique
+  }
+
+  function mailPlainHtml(texto) {
+    // texto puro: escapa tudo e só transforma URL http(s) em link clicável
+    return esc(texto || '(mensagem vazia)').replace(
+      /(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)])/g,
+      '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  }
+
   async function openMail(m, rowEl, keepScroll) {
     MAIL_SEL = { account: m.account, id: m.id };
     if (rowEl) {
@@ -2225,13 +2257,14 @@
         fr.setAttribute('sandbox', 'allow-same-origin');   // sem scripts; só pra medir a altura
         fr.srcdoc = data.html;
         fr.addEventListener('load', () => {
+          mailLinks(fr);
           mailMeasure(fr);
           [300, 900, 1800].forEach((t) => setTimeout(() => mailMeasure(fr), t));
         });
         corpo.appendChild(fr);
       } else {
         const pre = el('pre', 'mail-plain');
-        pre.textContent = data.text || '(mensagem vazia)';
+        pre.innerHTML = mailPlainHtml(data.text);
         corpo.appendChild(pre);
       }
     } catch (e) {
