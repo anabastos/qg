@@ -46,6 +46,7 @@ import notion_todo  # noqa: E402
 import events as events_mod  # noqa: E402
 import posts as posts_mod  # noqa: E402
 import sheets as sheets_mod  # noqa: E402
+import qg_mail as mail_mod
 import writer as writer_mod  # noqa: E402
 import mediakit as mk_mod  # noqa: E402
 import calendar_bridge  # noqa: E402
@@ -218,6 +219,17 @@ class Handler(BaseHTTPRequestHandler):
             log("ERRO GET " + traceback.format_exc())
             self._send(500, b"erro interno")
 
+    def email_refresh(self) -> dict:
+        """Recompila só o bloco de e-mail do snapshot (após excluir/cadastrar conta)."""
+        try:
+            snap = collector.load() or {}
+            snap["email"] = collector.build_email()
+            collector.save(snap)
+            return snap["email"]
+        except Exception as exc:  # noqa: BLE001
+            log(f"email refresh falhou: {exc}")
+            return {}
+
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
 
@@ -317,6 +329,28 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/", ""):
             return self.serve_app(email)
+
+        if path == "/api/email/search":
+            qs = parse_qs(urlparse(self.path).query)
+            q = (qs.get("q") or [""])[0]
+            account = (qs.get("account") or [""])[0].strip()
+            try:
+                return self._json(mail_mod.search(q, account))
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(exc)}, 502)
+
+        if path == "/api/email/message":
+            qs = parse_qs(urlparse(self.path).query)
+            account = (qs.get("account") or [""])[0].strip()
+            mid = (qs.get("id") or [""])[0].strip()
+            try:
+                return self._json(mail_mod.read(account, mid))
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(exc)}, 502)
 
         if path == "/api/state":
             maybe_refresh()
@@ -592,6 +626,34 @@ class Handler(BaseHTTPRequestHandler):
 
         if path.startswith("/api/whering"):
             return self.whering_post(path, body)
+
+        if path == "/api/email/delete":
+            try:
+                out = mail_mod.delete(str(body.get("account") or ""), str(body.get("id") or ""))
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(exc)}, 502)
+            return self._json({**out, "email": self.email_refresh()})
+
+        if path == "/api/email/delete_batch":
+            try:
+                out = mail_mod.delete_many(body.get("items") or [])
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(exc)}, 502)
+            return self._json({**out, "email": self.email_refresh()})
+
+        if path == "/api/email/accounts":
+            try:
+                out = mail_mod.add_gmail(body.get("email") or "", body.get("password") or "",
+                                         body.get("name") or "")
+            except ValueError as exc:
+                return self._json({"ok": False, "error": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001
+                return self._json({"ok": False, "error": str(exc)}, 502)
+            return self._json({**out, "email": self.email_refresh()})
 
         return self._json({"ok": False, "error": "rota desconhecida"}, 404)
 
@@ -1085,6 +1147,14 @@ document.getElementById('f').addEventListener('submit', async (ev) => {{
         """index.html com o token de API injetado (o app guarda no localStorage)."""
         with open(os.path.join(WEB, "index.html"), encoding="utf-8") as fh:
             html = fh.read()
+        # app.js/style.css com ?v=<mtime>: o navegador não fica preso no JS velho do cache
+        # (serve_static ignora a query, então o arquivo servido é sempre o da working tree).
+        for asset in ("app.js", "style.css"):
+            try:
+                v = int(os.stat(os.path.join(WEB, asset)).st_mtime)
+            except OSError:
+                continue
+            html = html.replace(f"/static/{asset}", f"/static/{asset}?v={v}")
         token = auth.make_api_token(email)
         inject = ('<script>window.QG_TOKEN=' + json.dumps(token) + ';</script>\n</head>')
         if "</head>" in html:
