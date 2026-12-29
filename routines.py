@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""QG — rotinas (manhã / tarde / noite × dias ou meta na semana) com check-ins.
+"""QG — rotinas (manhã / tarde / noite / qualquer hora × dias ou meta na semana) com check-ins.
 
 Rotina é o que se repete: mora aqui, **não** no Notion (lá fica só tarefa com começo e fim).
 
 Cada rotina tem:
 
-    periodo   manha | tarde | noite
+    periodo   manha | tarde | noite | qualquer (vale o dia inteiro, sem período)
     modo      "dias"    → dias fixos da semana (dias = [1,3,5])
               "semana"  → meta de N vezes na semana, aparecendo todo dia até bater (meta = 3)
 
@@ -34,8 +34,8 @@ ROUTINES_FILE = os.path.join(DATA_DIR, "routines.json")
 CHECKS_FILE = os.path.join(DATA_DIR, "routine_checks.json")
 
 BRT = timezone(timedelta(hours=-3))
-PERIODOS = ("manha", "tarde", "noite")
-PERIODO_LABEL = {"manha": "manhã", "tarde": "tarde", "noite": "noite"}
+PERIODOS = ("manha", "tarde", "noite", "qualquer")
+PERIODO_LABEL = {"manha": "manhã", "tarde": "tarde", "noite": "noite", "qualquer": "qualquer hora"}
 DIAS_TODOS = [0, 1, 2, 3, 4, 5, 6]
 DIAS_LABEL = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"]
 MODOS = ("dias", "semana")
@@ -111,7 +111,7 @@ def add(nome: str, periodo: str = "manha", dias=None, modo: str = "dias", meta=N
     if not nome:
         raise ValueError("nome vazio")
     if periodo not in PERIODOS:
-        raise ValueError("período inválido (manha, tarde ou noite)")
+        raise ValueError("período inválido (manha, tarde, noite ou qualquer)")
     modo = modo or "dias"
     if modo not in MODOS:
         raise ValueError("modo inválido (dias ou semana)")

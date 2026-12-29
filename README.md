@@ -448,7 +448,8 @@ e os dados/segredos devem ser mantidos no volume persistente.
 
 `routines.py` + `data/routines.json` + `data/routine_checks.json` (`QG_ROUTINES_DIR` move a raiz).
 
-- Cada rotina mora num **período** (manhã / tarde / noite) e tem um **modo**:
+- Cada rotina mora num **período** (manhã / tarde / noite) ou em **qualquer hora** (vale o dia
+  inteiro — Duolingo, etc.; aparece num bloco próprio embaixo das três colunas) e tem um **modo**:
   `dias` (dias fixos da semana, `dias: [1,3,5]`) ou `semana` (meta de N vezes por semana,
   `meta: 3`). No modo `semana` a rotina aparece **todo dia** até bater a meta —
   o contador é `2/3 na semana` — e volta no dia seguinte.
@@ -482,7 +483,7 @@ e os dados/segredos devem ser mantidos no volume persistente.
 - **Tarefas** — agenda + lista do Notion (TO DO / Kanban life) numa página só, em cinco
   visões (dia, 3 dias, semana, 14 dias, mês), com arrastar, prazo e tags no card;
   concluir salva no NAS e arquiva a página no Notion.
-- **Rotina** — hábitos por período do dia (manhã/tarde/noite), em dias fixos da semana
+- **Rotina** — hábitos por período do dia (manhã/tarde/noite) ou sem período (qualquer hora), em dias fixos da semana
   ou meta de N×/semana; marca feito no dia e mostra streak, progresso da semana e os
   últimos 7 dias.
 - **Trânsitos** — planetas com desenho, significado e leitura do signo atual (mais

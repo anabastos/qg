@@ -1080,3 +1080,5 @@ input[type="file"]::file-selector-button:hover {
 .progress span { display: block; height: 100%; background: linear-gradient(90deg, var(--neon), var(--moss)); }
 .rot-bar { display: flex; align-items: flex-end; justify-content: center; height: 46px; }
 .rot-bar span { display: block; width: 8px; border-radius: 3px; background: var(--pink); }
+.list.rot-livre { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 640px) { .list.rot-livre { grid-template-columns: 1fr; } }

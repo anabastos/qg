@@ -2122,7 +2122,7 @@
     } catch (e) { toast('Rotina: falha de rede', 'pink'); return false; }
   }
 
-  const ROT_ICON = { manha: '🌅', tarde: '☀️', noite: '🌙' };
+  const ROT_ICON = { manha: '🌅', tarde: '☀️', noite: '🌙', qualquer: '⚡' };
 
   // selo do item: no modo semana mostra o contador da semana; 🔥 = streak
   function rotBadge(it) {
@@ -2268,7 +2268,9 @@
       </div>`;
     const wrap = el('div', 'grid three');
     wrap.style.marginTop = '10px';
-    for (const p of (R.periodos || ['manha', 'tarde', 'noite'])) {
+    const PER = R.periodos || ['manha', 'tarde', 'noite', 'qualquer'];
+    const fixos = PER.filter((p) => p !== 'qualquer');
+    for (const p of fixos) {
       const col = el('div');
       const itens = (R.grupos || {})[p] || [];
       col.appendChild(el('div', 'sec-head',
@@ -2285,6 +2287,24 @@
       wrap.appendChild(col);
     }
     head.appendChild(wrap);
+    // bloco sem período (duolingo, etc.) — vale o dia inteiro
+    const livres = (R.grupos || {}).qualquer || [];
+    if (PER.includes('qualquer')) {
+      const bloco = el('div');
+      bloco.style.marginTop = '12px';
+      bloco.appendChild(el('div', 'sec-head',
+        `${ROT_ICON.qualquer} ${esc(LABELS.qualquer || 'qualquer hora')}<span class="sec-count">${livres.length}</span>`));
+      const list = el('div', 'list rot-livre');
+      if (!livres.length) list.appendChild(el('div', 'small dim', '—'));
+      for (const it of livres) {
+        const row = el('div', 'todo' + (it.feito_hoje ? ' done' : ''));
+        row.innerHTML = `<div class="box">✓</div><div class="txt">${esc(it.nome)}${rotBadge(it)}</div>`;
+        row.addEventListener('click', () => rotPost('/rotina/toggle', { id: it.id }));
+        list.appendChild(row);
+      }
+      bloco.appendChild(list);
+      head.appendChild(bloco);
+    }
 
     // ---- semana (meta geral)
     const sw = R.semana_atual || {};
@@ -2327,8 +2347,14 @@
       + 'Marcar feito é na lista de cima.</div>';
     const cols = el('div', 'grid three');
     cols.style.marginTop = '10px';
-    for (const p of (R.periodos || ['manha', 'tarde', 'noite'])) cols.appendChild(rotEditorCol(p, R));
+    for (const p of PER.filter((x) => x !== 'qualquer')) cols.appendChild(rotEditorCol(p, R));
     ed.appendChild(cols);
+    if (PER.includes('qualquer')) {
+      const bloco = el('div');
+      bloco.style.marginTop = '14px';
+      bloco.appendChild(rotEditorCol('qualquer', R));
+      ed.appendChild(bloco);
+    }
     main.appendChild(ed);
   }
 
