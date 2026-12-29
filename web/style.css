@@ -1063,3 +1063,20 @@ input[type="file"]::file-selector-button:hover {
 /* Inbox → WhatsApp (antigo Zap): destaque nas DMs que ficaram no vácuo */
 .zap-row.vacuo { box-shadow: inset 3px 0 0 var(--neon, #95ff77); background: rgba(149, 255, 119, .07); }
 .zap-row.vacuo .zap-wait { color: var(--neon, #95ff77); }
+
+/* rotina (manhã/tarde/noite × dias) */
+.rot-days { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px; }
+.chip.rday { cursor: pointer; font: inherit; font-size: 11.5px; padding: 5px 9px; }
+.rot-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.rot-day { padding: 10px 8px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--card-2); text-align: center; display: flex; flex-direction: column; gap: 3px; }
+.rot-day.is-today { border-color: var(--neon); box-shadow: 0 0 0 1px rgba(109, 255, 58, .25) inset; }
+.rot-pct { font-size: 17px; font-weight: 600; }
+@media (max-width: 640px) {
+  .rot-week { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.progress { height: 6px; border-radius: 999px; background: var(--card-2); border: 1px solid var(--line); overflow: hidden; }
+.progress span { display: block; height: 100%; background: linear-gradient(90deg, var(--neon), var(--moss)); }
+.rot-bar { display: flex; align-items: flex-end; justify-content: center; height: 46px; }
+.rot-bar span { display: block; width: 8px; border-radius: 3px; background: var(--pink); }

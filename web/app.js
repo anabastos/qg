@@ -261,7 +261,7 @@
     const view = {
       hoje: renderHome, agenda: renderAgenda, ciclo: renderCiclo,
       tarefas: renderTarefas, transitos: renderTransitos, caixa: renderCaixa,
-      roteiros: renderWriter, musica: renderMusica,
+      rotina: renderRotina, roteiros: renderWriter, musica: renderMusica,
       guardaroupa: renderGuardaRoupa, zap: renderZap,
     }[TAB];
     if (!view) return;
@@ -2106,6 +2106,230 @@
       main.appendChild(taLane('', 'outras datas (fora desta visão)', other));
     }
     if (blocked.length) main.appendChild(taLane('Blocked', '🚫 blocked', blocked));
+  }
+
+  // ------------------------------------------------------------------ Rotina
+  async function rotPost(path, payload) {
+    try {
+      const res = await fetch(API + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload || {}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!data.ok) { toast('Rotina: ' + (data.error || 'não deu'), 'pink'); return false; }
+      if (data.rotinas) { STATE.rotinas = data.rotinas; render(); }
+      return true;
+    } catch (e) { toast('Rotina: falha de rede', 'pink'); return false; }
+  }
+
+  const ROT_ICON = { manha: '🌅', tarde: '☀️', noite: '🌙' };
+
+  // selo do item: no modo semana mostra o contador da semana; 🔥 = streak
+  function rotBadge(it) {
+    const parts = [];
+    if (it.modo === 'semana') {
+      const cls = it.restante_semana === 0 ? 'moss' : 'cyan';
+      parts.push(`<span class="chip ${cls}">${it.feito_semana}/${it.meta_semana} na semana</span>`);
+    }
+    if (it.streak) parts.push(`<span class="chip moss" title="seguidas">🔥 ${it.streak}</span>`);
+    return parts.length ? `<div class="row wrap" style="gap:6px;margin-top:5px">${parts.join('')}</div>` : '';
+  }
+
+  function rotAddForm(periodo, LABELS) {
+    const box = el('div', 'todo-add');
+    box.style.margin = '8px 0 0';
+    const inp = el('input', 'ta-input');
+    inp.placeholder = '+ ' + (LABELS[periodo] || periodo) + '…';
+    inp.setAttribute('maxlength', '120');
+    let modo = 'dias';
+    const chips = el('div', 'ta-secs');
+    const cDias = el('button', 'chip neon', 'dias fixos');
+    const cSem = el('button', 'chip', 'meta na semana');
+    cDias.type = 'button'; cSem.type = 'button';
+    const pick = (m) => {
+      modo = m;
+      cDias.className = 'chip' + (m === 'dias' ? ' neon' : '');
+      cSem.className = 'chip' + (m === 'semana' ? ' neon' : '');
+    };
+    cDias.addEventListener('click', () => pick('dias'));
+    cSem.addEventListener('click', () => pick('semana'));
+    chips.appendChild(cDias); chips.appendChild(cSem);
+    const ok = el('button', 'ta-ok', 'adicionar');
+    ok.type = 'button';
+    const submit = async () => {
+      const nome = inp.value.trim();
+      if (!nome) return;
+      ok.disabled = true; inp.disabled = true;
+      const body = { nome, periodo, modo };
+      if (modo === 'semana') body.meta = 3;
+      const fine = await rotPost('/rotina/add', body);
+      if (!fine) { ok.disabled = false; inp.disabled = false; inp.focus(); }
+    };
+    ok.addEventListener('click', submit);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    const row = el('div', 'ta-row');
+    row.appendChild(inp); row.appendChild(ok);
+    box.appendChild(row); box.appendChild(chips);
+    return box;
+  }
+
+  function rotEditorCard(it, DIAS) {
+    const card = el('div', 'todo-add');
+    card.style.margin = '0';
+    const top = el('div', 'row spread wrap');
+    const nm = el('div', 'txt');
+    nm.style.fontWeight = '600';
+    nm.textContent = it.nome;
+    const del = el('button', 'ta-lock', '✕');
+    del.title = 'apagar rotina';
+    del.addEventListener('click', async () => {
+      if (!(await askConfirm('apagar rotina?', it.nome, 'apagar'))) return;
+      rotPost('/rotina/delete', { id: it.id });
+    });
+    top.appendChild(nm); top.appendChild(del);
+    card.appendChild(top);
+
+    if (it.modo === 'semana') {
+      const row = el('div', 'rot-days');
+      row.style.alignItems = 'center';
+      const minus = el('button', 'chip rday', '−');
+      const num = el('span', 'small', `<b>${it.meta_semana}×</b> por semana`);
+      const plus = el('button', 'chip rday', '+');
+      minus.type = 'button'; plus.type = 'button';
+      minus.title = 'diminuir'; plus.title = 'aumentar';
+      minus.addEventListener('click', () => {
+        if (it.meta_semana <= 1) return;
+        rotPost('/rotina/update', { id: it.id, meta: it.meta_semana - 1 });
+      });
+      plus.addEventListener('click', () => {
+        if (it.meta_semana >= 7) return;
+        rotPost('/rotina/update', { id: it.id, meta: it.meta_semana + 1 });
+      });
+      row.appendChild(minus); row.appendChild(num); row.appendChild(plus);
+      const toDias = el('button', 'chip rday', '→ dias fixos');
+      toDias.type = 'button';
+      toDias.addEventListener('click', () => rotPost('/rotina/update', { id: it.id, modo: 'dias' }));
+      row.appendChild(toDias);
+      card.appendChild(row);
+    } else {
+      const chips = el('div', 'rot-days');
+      for (let d = 0; d < 7; d++) {
+        const on = (it.dias || []).includes(d);
+        const b = el('button', 'chip rday' + (on ? ' neon' : ''), esc(DIAS[d]));
+        b.type = 'button';
+        b.title = on ? 'tirar ' + DIAS[d] : 'incluir ' + DIAS[d];
+        b.addEventListener('click', () => {
+          const dias = new Set(it.dias || []);
+          if (dias.has(d)) dias.delete(d); else dias.add(d);
+          if (!dias.size) { toast('precisa de pelo menos 1 dia', 'pink'); return; }
+          rotPost('/rotina/update', { id: it.id, dias: Array.from(dias).sort() });
+        });
+        chips.appendChild(b);
+      }
+      const toSem = el('button', 'chip rday', '→ meta/semana');
+      toSem.type = 'button';
+      toSem.addEventListener('click', () => rotPost('/rotina/update', { id: it.id, modo: 'semana', meta: (it.dias || []).length || 3 }));
+      chips.appendChild(toSem);
+      card.appendChild(chips);
+    }
+    return card;
+  }
+
+  function rotEditorCol(periodo, R) {
+    const LABELS = R.periodo_label || {};
+    const DIAS = R.dias_label || ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+    const col = el('div');
+    col.appendChild(el('div', 'sec-head',
+      `${ROT_ICON[periodo] || ''} ${esc(LABELS[periodo] || periodo)}`));
+    const list = el('div', 'list');
+    const itens = (R.itens || []).filter((x) => x.periodo === periodo);
+    for (const it of itens) list.appendChild(rotEditorCard(it, DIAS));
+    if (!itens.length) list.appendChild(el('div', 'small dim', '—'));
+    col.appendChild(list);
+    col.appendChild(rotAddForm(periodo, LABELS));
+    return col;
+  }
+
+  function renderRotina(main) {
+    const R = STATE.rotinas || {};
+    if (!R.ok) {
+      main.appendChild(el('div', 'card', '<div class="empty">sem dados de rotina</div>'));
+      return;
+    }
+    const LABELS = R.periodo_label || {};
+    const res = R.resumo || {};
+    const total = res.total || 0;
+
+    // ---- hoje
+    const head = el('div', 'card');
+    head.innerHTML = `<div class="row spread wrap">
+        <h2 style="margin:0">Rotina · ${esc(R.hoje_label || '')} ${esc(dayOf(R.hoje))}</h2>
+        <span class="small dim">${total ? 'faltam ' + total + ' hoje' : 'nada pendente hoje 🎉'}</span>
+      </div>`;
+    const wrap = el('div', 'grid three');
+    wrap.style.marginTop = '10px';
+    for (const p of (R.periodos || ['manha', 'tarde', 'noite'])) {
+      const col = el('div');
+      const itens = (R.grupos || {})[p] || [];
+      col.appendChild(el('div', 'sec-head',
+        `${ROT_ICON[p] || ''} ${esc(LABELS[p] || p)}<span class="sec-count">${itens.length}</span>`));
+      const list = el('div', 'list');
+      if (!itens.length) list.appendChild(el('div', 'small dim', '—'));
+      for (const it of itens) {
+        const row = el('div', 'todo' + (it.feito_hoje ? ' done' : ''));
+        row.innerHTML = `<div class="box">✓</div><div class="txt">${esc(it.nome)}${rotBadge(it)}</div>`;
+        row.addEventListener('click', () => rotPost('/rotina/toggle', { id: it.id }));
+        list.appendChild(row);
+      }
+      col.appendChild(list);
+      wrap.appendChild(col);
+    }
+    head.appendChild(wrap);
+
+    // ---- semana (meta geral)
+    const sw = R.semana_atual || {};
+    if (sw.meta) {
+      const box = el('div');
+      box.style.marginTop = '12px';
+      box.innerHTML = `<div class="row spread wrap small">
+          <span>semana ${esc(dayOf(sw.inicio))} → ${esc(dayOf(sw.fim))}</span>
+          <b>${sw.feito} de ${sw.meta}${sw.pct != null ? ' · ' + sw.pct + '%' : ''}</b>
+        </div>
+        <div class="progress" style="margin-top:6px"><span style="width:${Math.min(100, sw.pct || 0)}%"></span></div>`;
+      head.appendChild(box);
+    }
+    main.appendChild(head);
+
+    // ---- últimos 7 dias: quantos checks por dia
+    const maxMarks = Math.max(1, ...(R.ultimos7 || []).map((d) => d.feitos));
+    const wk = el('div', 'card');
+    wk.style.marginTop = '12px';
+    wk.innerHTML = '<h2>Últimos 7 dias</h2>';
+    const grid = el('div', 'rot-week');
+    for (const d of (R.ultimos7 || [])) {
+      const c = el('div', 'rot-day' + (d.data === R.hoje ? ' is-today' : ''));
+      const h = Math.round(46 * d.feitos / maxMarks);
+      c.innerHTML = `<div class="tiny dim">${esc(d.label)} ${d.dia}</div>
+        <div class="rot-pct">${d.feitos}</div>
+        <div class="rot-bar"><span style="height:${d.feitos ? Math.max(4, h) : 0}px"></span></div>`;
+      grid.appendChild(c);
+    }
+    wk.appendChild(grid);
+    wk.appendChild(el('div', 'tiny dim', 'número de checks marcados no dia'));
+    main.appendChild(wk);
+
+    // ---- editor
+    const ed = el('div', 'card');
+    ed.style.marginTop = '12px';
+    ed.innerHTML = '<h2>Editar rotina</h2>'
+      + '<div class="small dim" style="margin-bottom:6px">cada rotina mora num período. '
+      + '<b>dias fixos</b>: aparece só nos dias marcados. <b>meta na semana</b>: aparece todo dia até bater a meta. '
+      + 'Marcar feito é na lista de cima.</div>';
+    const cols = el('div', 'grid three');
+    cols.style.marginTop = '10px';
+    for (const p of (R.periodos || ['manha', 'tarde', 'noite'])) cols.appendChild(rotEditorCol(p, R));
+    ed.appendChild(cols);
+    main.appendChild(ed);
   }
 
   // ---------------------------------------------------------------- Trânsitos

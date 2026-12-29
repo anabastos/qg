@@ -53,6 +53,7 @@ import calendar_bridge  # noqa: E402
 import whering as wh_mod  # noqa: E402
 import zap as zap_mod  # noqa: E402
 import soundcloud as soundcloud_mod  # noqa: E402
+import routines  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 BRT = timezone(timedelta(hours=-3))
@@ -375,6 +376,12 @@ class Handler(BaseHTTPRequestHandler):
                 snap["links"] = calendar_bridge.links()
             except Exception as exc:  # noqa: BLE001
                 log(f"links live falhou: {exc}")
+            # rotinas (manhã/tarde/noite × dias da semana) — lidas frescas, como o todo
+            try:
+                snap["rotinas"] = routines.build_state()
+            except Exception as exc:  # noqa: BLE001
+                log(f"rotinas live falhou: {exc}")
+                snap["rotinas"] = {"ok": False, "error": str(exc)}
             return self._json(snap)
 
         if path == "/api/notion":
@@ -602,6 +609,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/agenda/kind":
             return self.agenda_kind(body)
 
+        # --------------------------------------------------------------- rotinas
+        if path.startswith("/api/rotina/"):
+            return self.rotina_post(path, body)
+
         if path.startswith("/api/events"):
             return self.events_post(path, body)
 
@@ -773,6 +784,28 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": False, "error": str(exc)}, 400)
         log(f"agenda: {str(event.get('title'))[:30]!r} → {res.get('kind')}")
         return self._json({"ok": True, "kind": res.get("kind")})
+
+    def rotina_post(self, path: str, body: dict) -> None:
+        """Rotina: add / update / delete / toggle. Devolve o estado inteiro (o app re-renderiza)."""
+        try:
+            if path == "/api/rotina/add":
+                item = routines.add(str(body.get("nome") or ""),
+                                    str(body.get("periodo") or "manha"),
+                                    body.get("dias"),
+                                    str(body.get("modo") or "dias"),
+                                    body.get("meta"))
+                log(f"rotina: + {item['nome'][:30]!r} ({item['periodo']})")
+            elif path == "/api/rotina/update":
+                routines.update(str(body.get("id") or ""), body or {})
+            elif path == "/api/rotina/delete":
+                routines.delete(str(body.get("id") or ""))
+            elif path == "/api/rotina/toggle":
+                routines.toggle(str(body.get("id") or ""), body.get("dia"))
+            else:
+                return self._json({"ok": False, "error": "rota desconhecida"}, 404)
+        except ValueError as exc:
+            return self._json({"ok": False, "error": str(exc)}, 400)
+        return self._json({"ok": True, "rotinas": routines.build_state()})
 
     def todo_agenda(self, body: dict) -> None:
         """Leva a tarefa pro Google Calendar (precisa de data no `Fim`)."""
