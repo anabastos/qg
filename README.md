@@ -444,6 +444,32 @@ ou ajuste os caminhos `QG_*`. O sincronizador Whering e os jobs cron/watchdog s�
 externos ao repositório e não são executados pelo container. O token Google OAuth
 e os dados/segredos devem ser mantidos no volume persistente.
 
+## Rotina (aba `rotina`)
+
+`routines.py` + `data/routines.json` + `data/routine_checks.json` (`QG_ROUTINES_DIR` move a raiz).
+
+- Cada rotina mora num **período** (manhã / tarde / noite) e tem um **modo**:
+  `dias` (dias fixos da semana, `dias: [1,3,5]`) ou `semana` (meta de N vezes por semana,
+  `meta: 3`). No modo `semana` a rotina aparece **todo dia** até bater a meta —
+  o contador é `2/3 na semana` — e volta no dia seguinte.
+- Marcar é **1 check-in por dia** por rotina (`{"YYYY-MM-DD": [ids]}`). Marcar de novo desmarca.
+  Dia futuro é recusado (`toggle` valida). A semana é segunda → domingo.
+- `routines.build_state()` devolve `grupos` (o que aparece hoje por período, feitos por
+  último), `resumo` (faltam N), `semana_atual` (feito/meta/pct), `ultimos7` (checks por dia)
+  e `itens` (lista completa com `streak`, `feito_semana`, `pct28`). Streak = dias seguidos
+  (modo `dias`) ou semanas seguidas batendo a meta (modo `semana`).
+- Rotas: `POST /api/rotina/add` (`nome`, `periodo`, `modo`, `dias`|`meta`), `/update`
+  (mesmos campos parciais), `/delete`, `/toggle` (`id`, `dia` opcional); todas devolvem
+  `{"ok": true, "rotinas": …}` para o app re-renderizar sem refetch. `snap["rotinas"]` em
+  `/api/state` é lido do arquivo a cada request (como o todo), não do snapshot de 30 min.
+- A aba tem três blocos: **hoje** (cards por período, clique marca), **semana** (barra
+  `feito de meta` + checks dos últimos 7 dias) e **editor** (chips de dia no modo `dias`,
+  `− N× +` no modo `semana`, link para trocar de modo, `+` por período).
+- Rotina **não** é tarefa do Notion: "On going" no Notion é guarda-chuva, não hábito
+  diário. Não duplique rotina na lista do Notion.
+
+![Aba Rotina](docs/screenshots/rotina.webp)
+
 ## Abas
 
 - **Hoje** — saudação, clima (agora, máx/mín, janela de chuva, UV), sugestão de
@@ -456,6 +482,9 @@ e os dados/segredos devem ser mantidos no volume persistente.
 - **Tarefas** — agenda + lista do Notion (TO DO / Kanban life) numa página só, em cinco
   visões (dia, 3 dias, semana, 14 dias, mês), com arrastar, prazo e tags no card;
   concluir salva no NAS e arquiva a página no Notion.
+- **Rotina** — hábitos por período do dia (manhã/tarde/noite), em dias fixos da semana
+  ou meta de N×/semana; marca feito no dia e mostra streak, progresso da semana e os
+  últimos 7 dias.
 - **Trânsitos** — planetas com desenho, significado e leitura do signo atual (mais
   os 12 signos de cada planeta), lua, eclipses, trânsitos do dia e aspectos de fundo.
 - **Eventos** — cadastro de rolê (título, data, hora, duração, local), mídia no
